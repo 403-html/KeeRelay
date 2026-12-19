@@ -21,9 +21,12 @@ merge.
 > revoke devices.
 
 To use a reverse proxy for TLS, set `tls.behind_proxy: true` and remove
-`cert_file` and `key_file`. The server then serves plain HTTP. Do not
-open that port to other networks. In the health check of
-`docker-compose.yml`, use `http://` and remove `-insecure`.
+`cert_file` and `key_file`. The server then serves plain HTTP on
+`127.0.0.1:8080`. If the proxy runs in another container, set `listen`
+to an address on a private Docker network. The server logs a warning
+when plain HTTP listens on an address that other hosts can reach. In
+the health check of `docker-compose.yml`, use `http://` and remove
+`-insecure`.
 
 ## Configuration
 
@@ -32,15 +35,19 @@ An unknown key is an error.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `listen` | `:8443` | The address and port of the server. |
+| `listen` | `:8443`, or `127.0.0.1:8080` without TLS | The address and port of the server. |
 | `data_dir` | `/data` | The directory for revisions and devices. |
 | `max_upload_size` | `67108864` | The largest `.kdbx` file, in bytes. |
+| `max_storage_size` | `10737418240` | The largest total size of all revisions, in bytes. 0 is no limit. |
+| `max_transfers` | `4` | The most uploads and downloads at the same time. |
 | `tls.cert_file`, `tls.key_file` | none | The certificate and key for HTTPS. |
 | `tls.behind_proxy` | `false` | Serve HTTP for a proxy that terminates TLS. |
 | `retention.*` | see below | The retention policy. |
 
 The server needs `tls.cert_file` and `tls.key_file`, or
 `tls.behind_proxy: true`. Without one of them, the server does not start.
+Only one server can use a data directory. A second server on the same
+directory does not start.
 
 The admin token comes from `KEERELAY_ADMIN_TOKEN`, or from the file in
 `KEERELAY_ADMIN_TOKEN_FILE`, for example a Docker secret. Without an
@@ -84,6 +91,17 @@ changes after the server writes it.
 A download sends the `ETag`, the `Content-Digest` and the
 `KeeRelay-Revision` headers. The server checks the digest of the stored
 data before it sends it. The device must check the digest too.
+
+## Limits
+
+- When an upload takes the revisions over `max_storage_size`, the server
+  runs the cleanup first. If the storage is still full, the upload gets
+  `507 Insufficient Storage`.
+- Each transfer holds one `.kdbx` file in memory. A request waits for a
+  free transfer slot.
+- 20 failed logins in one minute block the client address for the rest
+  of that minute with `429 Too Many Requests`. Behind a proxy, the client
+  address is the last `X-Forwarded-For` entry.
 
 ## Merge bases
 
@@ -156,10 +174,14 @@ Each new revision sends one event:
 ```
 id: 42
 event: revision
-data: {"revision":42,"sha256":"...","etag":"\"rev-42\"",...}
+data: {"revision":42,"etag":"\"rev-42\"","sha256":"...","mine":false,...}
 ```
 
-A comment line keeps the stream open every 25 seconds. If a device is
+A revision in a response does not name the device that uploaded it.
+`mine` is `true` when the device that asks made the revision.
+
+A comment line keeps the stream open every 25 seconds. A revoke closes
+the streams of the device. If a device is
 slow, the stream sends only the newest revision.
 
 ## Logs
@@ -173,6 +195,7 @@ request bodies.
 
 ```
 /data/
+  .lock                             held by the running server
   devices.json                      the devices, with token digests
   revisions/
     00000000000000000042.kdbx       the encrypted data of revision 42
