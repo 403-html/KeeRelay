@@ -64,21 +64,23 @@ func serve(path string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	service, hub, err := newService(conf)
+	parts, err := newParts(conf, logger)
 	if err != nil {
 		return err
 	}
-	api := httpapi.New(httpapi.Config{
-		Vault: service, Hub: hub, Logger: logger,
-		MaxUpload: conf.MaxUpload, KeepAlive: keepAlive,
-	})
-	server := newServer(conf, api, logger)
+	defer func() { _ = parts.lock.Close() }()
+	service, hub := parts.service, parts.hub
+	server := newServer(conf, newAPI(conf, parts, logger), logger)
 	server.RegisterOnShutdown(hub.Close)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go cleanupLoop(ctx, service, conf.Retention.CleanupInterval, logger)
 	go shutdownOnDone(ctx, server, logger)
-	logger.Info("server started", slog.String("listen", conf.Listen),
+	if conf.plainOnNetwork() {
+		logger.Warn("plain HTTP on a network address: tokens and data are not encrypted",
+			slog.String("listen", conf.listenAddress()))
+	}
+	logger.Info("server started", slog.String("listen", conf.listenAddress()),
 		slog.Bool("tls", conf.TLS.CertFile != ""), slog.Int("revisions", len(service.Revisions())))
 	if conf.TLS.CertFile != "" {
 		err = server.ListenAndServeTLS(conf.TLS.CertFile, conf.TLS.KeyFile)
@@ -91,24 +93,49 @@ func serve(path string, logger *slog.Logger) error {
 	return err
 }
 
-func newService(conf config) (*relay.Service, *httpapi.Hub, error) {
+// parts are the service and the adapters of a running server.
+type parts struct {
+	service *relay.Service
+	hub     *httpapi.Hub
+	// lock holds the data directory until the server stops.
+	lock io.Closer
+}
+
+func newParts(conf config, logger *slog.Logger) (parts, error) {
 	token, err := adminToken(os.Getenv)
 	if err != nil {
-		return nil, nil, err
+		return parts{}, err
 	}
 	ret, err := conf.relayRetention()
 	if err != nil {
-		return nil, nil, err
+		return parts{}, err
+	}
+	lock, err := fsstore.Lock(conf.DataDir)
+	if err != nil {
+		return parts{}, err
 	}
 	hub := httpapi.NewHub()
-	service, err := relay.New(relay.Config{Retention: ret, AdminToken: token},
-		fsstore.Revisions{Dir: conf.DataDir}, fsstore.Devices{Dir: conf.DataDir}, hub)
-	return service, hub, err
+	service, err := relay.New(relay.Config{
+		Retention: ret, AdminToken: token, MaxStorage: conf.MaxStorage, Logger: logger,
+	}, fsstore.Revisions{Dir: conf.DataDir}, fsstore.Devices{Dir: conf.DataDir}, hub)
+	if err != nil {
+		_ = lock.Close()
+		return parts{}, err
+	}
+	return parts{service: service, hub: hub, lock: lock}, nil
+}
+
+func newAPI(conf config, parts parts, logger *slog.Logger) *httpapi.API {
+	return httpapi.New(httpapi.Config{
+		Vault: parts.service, Hub: parts.hub, Logger: logger,
+		MaxUpload: conf.MaxUpload, MaxTransfers: conf.MaxTransfers,
+		KeepAlive: keepAlive, BehindProxy: conf.TLS.BehindProxy,
+	})
 }
 
 func newServer(conf config, handler http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
-		Addr:              conf.Listen,
+		Addr:              conf.listenAddress(),
 		Handler:           handler,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: readHeaderTimeout,

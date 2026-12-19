@@ -61,6 +61,8 @@ func TestLoadConfigRejects(t *testing.T) {
 		"half TLS":      "tls: {cert_file: a.pem, behind_proxy: true}",
 		"unknown key":   "tls: {behind_proxy: true}\nlisten_on: x",
 		"bad size":      "tls: {behind_proxy: true}\nmax_upload_size: 0",
+		"bad storage":   "tls: {behind_proxy: true}\nmax_storage_size: -1",
+		"bad transfers": "tls: {behind_proxy: true}\nmax_transfers: 0",
 		"bad interval":  "tls: {behind_proxy: true}\nretention: {cleanup_interval: 0s}",
 		"negative tier": "tls: {behind_proxy: true}\nretention: {daily: -1}",
 		"bad zone":      "tls: {behind_proxy: true}\nretention: {timezone: Mars/Base}",
@@ -164,5 +166,28 @@ func TestRunRejectsABadConfig(t *testing.T) {
 	}
 	if code := run([]string{"-unknown"}, &out); code != exitError {
 		t.Fatalf("exit %d", code)
+	}
+}
+
+func TestListenAddress(t *testing.T) {
+	conf := defaultConfig()
+	conf.TLS.BehindProxy = true
+	if conf.listenAddress() != "127.0.0.1:8080" || conf.plainOnNetwork() {
+		t.Fatalf("proxy default = %s", conf.listenAddress())
+	}
+	conf.TLS.CertFile = "cert.pem"
+	if conf.listenAddress() != ":8443" || conf.plainOnNetwork() {
+		t.Fatalf("TLS default = %s", conf.listenAddress())
+	}
+	conf.TLS.CertFile = ""
+	cases := map[string]bool{
+		":8080": true, "0.0.0.0:8080": true, "10.0.0.2:8080": true, "bad": true,
+		"localhost:8080": false, "[::1]:8080": false, "127.0.0.1:9000": false,
+	}
+	for listen, want := range cases {
+		conf.Listen = listen
+		if conf.plainOnNetwork() != want {
+			t.Errorf("plainOnNetwork(%q) = %v", listen, !want)
+		}
 	}
 }

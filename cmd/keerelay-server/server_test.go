@@ -6,12 +6,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/403-html/keerelay/adapter/httpapi"
 	"github.com/403-html/keerelay/core/vault"
@@ -27,6 +27,7 @@ type testServer struct {
 	handler http.Handler
 	hub     *httpapi.Hub
 	logs    *bytes.Buffer
+	lock    io.Closer
 }
 
 func newTestServer(t *testing.T, dir string) *testServer {
@@ -34,16 +35,16 @@ func newTestServer(t *testing.T, dir string) *testServer {
 	t.Setenv(envAdminToken, testAdmin)
 	conf := defaultConfig()
 	conf.DataDir, conf.TLS.BehindProxy, conf.MaxUpload = dir, true, 64
-	service, hub, err := newService(conf)
+	logs := &bytes.Buffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	parts, err := newParts(conf, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	logs := &bytes.Buffer{}
-	logger := slog.New(slog.NewJSONHandler(logs, nil))
-	api := httpapi.New(httpapi.Config{
-		Vault: service, Hub: hub, Logger: logger, MaxUpload: conf.MaxUpload, KeepAlive: time.Hour,
-	})
-	return &testServer{t: t, conf: conf, handler: api, hub: hub, logs: logs}
+	t.Cleanup(func() { _ = parts.lock.Close() })
+	server := &testServer{t: t, conf: conf, hub: parts.hub, logs: logs, lock: parts.lock}
+	server.handler = newAPI(conf, parts, logger)
+	return server
 }
 
 // call is one request to the test server.
@@ -249,6 +250,12 @@ func TestStatePersistsAcrossRestarts(t *testing.T) {
 	server := newTestServer(t, dir)
 	_, laptop := server.register("laptop")
 	server.put(laptop, "one", "If-None-Match", "*", http.StatusCreated)
+	if _, err := newParts(server.conf, slog.Default()); err == nil {
+		t.Fatal("a second server started on the same data directory")
+	}
+	if err := server.lock.Close(); err != nil {
+		t.Fatal(err)
+	}
 	restarted := newTestServer(t, dir)
 	recorder := restarted.want(call{method: "GET", path: "/v1/vault/kdbx", token: laptop}, http.StatusOK)
 	if recorder.Body.String() != "one" {
@@ -271,4 +278,52 @@ func TestLogsHaveNoSecrets(t *testing.T) {
 	if !strings.Contains(logs, `"route":"PUT /v1/vault/kdbx"`) || !strings.Contains(logs, `"status":201`) {
 		t.Fatalf("the log has no request line: %s", logs)
 	}
+}
+
+func TestRevisionsSayWhoseTheyAre(t *testing.T) {
+	server := newTestServer(t, t.TempDir())
+	_, laptop := server.register("laptop")
+	_, phone := server.register("phone")
+	server.put(laptop, "one", "If-None-Match", "*", http.StatusCreated)
+	mine := server.want(call{method: "GET", path: "/v1/vault", token: laptop}, http.StatusOK)
+	theirs := server.want(call{method: "GET", path: "/v1/vault", token: phone}, http.StatusOK)
+	if !strings.Contains(mine.Body.String(), `"mine":true`) || !strings.Contains(theirs.Body.String(), `"mine":false`) {
+		t.Fatalf("mine = %s, theirs = %s", mine.Body, theirs.Body)
+	}
+	if strings.Contains(theirs.Body.String(), `"device"`) {
+		t.Fatalf("a revision names the uploader: %s", theirs.Body)
+	}
+}
+
+func TestFailedLoginsAreLimited(t *testing.T) {
+	server := newTestServer(t, t.TempDir())
+	_, laptop := server.register("laptop")
+	bad := call{method: "GET", path: "/v1/vault", token: "wrong-token"}
+	for range 20 {
+		server.want(bad, http.StatusUnauthorized)
+	}
+	blocked := server.want(bad, http.StatusTooManyRequests)
+	if blocked.Header().Get("Retry-After") != "60" {
+		t.Fatalf("Retry-After = %q", blocked.Header().Get("Retry-After"))
+	}
+	server.want(call{method: "GET", path: "/v1/vault", token: laptop}, http.StatusTooManyRequests)
+	server.want(call{method: "GET", path: "/v1/devices", token: testAdmin}, http.StatusTooManyRequests)
+}
+
+func TestFullStorageIs507(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(envAdminToken, testAdmin)
+	conf := defaultConfig()
+	conf.DataDir, conf.TLS.BehindProxy, conf.MaxStorage = dir, true, 4
+	conf.Retention.Enabled = false
+	parts, err := newParts(conf, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = parts.lock.Close() })
+	server := &testServer{t: t, conf: conf, hub: parts.hub, logs: &bytes.Buffer{}, lock: parts.lock}
+	server.handler = newAPI(conf, parts, slog.Default())
+	_, laptop := server.register("laptop")
+	server.put(laptop, "one", "If-None-Match", "*", http.StatusCreated)
+	server.put(laptop, "two", "If-Match", `"rev-1"`, http.StatusInsufficientStorage)
 }

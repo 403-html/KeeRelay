@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -24,6 +25,9 @@ import (
 // Default values of the configuration.
 const (
 	defaultListen    = ":8443"
+	defaultProxyAddr = "127.0.0.1:8080"
+	defaultStorage   = 10 << 30
+	defaultTransfers = 4
 	defaultDataDir   = "/data"
 	defaultMaxUpload = 64 << 20
 	defaultInterval  = 24 * time.Hour
@@ -34,11 +38,14 @@ const (
 
 // config is the YAML configuration file of the server.
 type config struct {
-	Listen    string          `yaml:"listen"`
-	DataDir   string          `yaml:"data_dir"`
-	MaxUpload int64           `yaml:"max_upload_size"`
-	TLS       tlsConfig       `yaml:"tls"`
-	Retention retentionConfig `yaml:"retention"`
+	Listen    string `yaml:"listen"`
+	DataDir   string `yaml:"data_dir"`
+	MaxUpload int64  `yaml:"max_upload_size"`
+	// MaxStorage limits the total size of all revisions. 0 is no limit.
+	MaxStorage   int64           `yaml:"max_storage_size"`
+	MaxTransfers int             `yaml:"max_transfers"`
+	TLS          tlsConfig       `yaml:"tls"`
+	Retention    retentionConfig `yaml:"retention"`
 }
 
 // tlsConfig turns on HTTPS. BehindProxy serves plain HTTP for a reverse
@@ -64,7 +71,8 @@ type retentionConfig struct {
 func defaultConfig() config {
 	policy := retention.Default()
 	return config{
-		Listen: defaultListen, DataDir: defaultDataDir, MaxUpload: defaultMaxUpload,
+		DataDir: defaultDataDir, MaxUpload: defaultMaxUpload,
+		MaxStorage: defaultStorage, MaxTransfers: defaultTransfers,
 		Retention: retentionConfig{
 			Enabled: true, Recent: policy.Recent, Daily: policy.Daily,
 			Weekly: policy.Weekly, Monthly: policy.Monthly, Yearly: policy.Yearly,
@@ -97,6 +105,8 @@ func (conf config) validate() error {
 	switch {
 	case conf.MaxUpload <= 0:
 		return errors.New("max_upload_size must be more than 0")
+	case conf.MaxStorage < 0 || conf.MaxTransfers <= 0:
+		return errors.New("max_storage_size must not be negative, max_transfers must be more than 0")
 	case (tls.CertFile == "") != (tls.KeyFile == ""):
 		return errors.New("tls needs both cert_file and key_file")
 	case tls.CertFile == "" && !tls.BehindProxy:
@@ -116,6 +126,32 @@ func (conf config) checkTiers() error {
 	}
 	_, err := time.LoadLocation(ret.Timezone)
 	return err
+}
+
+// listenAddress returns the listen address. Without TLS, the default is
+// a loopback address, so that plain HTTP stays on the host.
+func (conf config) listenAddress() string {
+	switch {
+	case conf.Listen != "":
+		return conf.Listen
+	case conf.TLS.CertFile != "":
+		return defaultListen
+	}
+	return defaultProxyAddr
+}
+
+// plainOnNetwork reports if the server serves plain HTTP on an address
+// that other hosts can reach.
+func (conf config) plainOnNetwork() bool {
+	if conf.TLS.CertFile != "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(conf.listenAddress())
+	if err != nil {
+		return true
+	}
+	addr := net.ParseIP(host)
+	return host != "localhost" && (addr == nil || !addr.IsLoopback())
 }
 
 // relayRetention converts the retention section for the relay service.
