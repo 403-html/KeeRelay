@@ -13,11 +13,16 @@ import (
 // Cleanup deletes the revisions that the retention policy does not keep.
 // It returns the numbers of the deleted revisions.
 func (service *Service) Cleanup() ([]uint64, error) {
+	service.revLock.Lock()
+	defer service.revLock.Unlock()
+	return service.cleanup()
+}
+
+// cleanup deletes the expired revisions. The caller holds revLock.
+func (service *Service) cleanup() ([]uint64, error) {
 	if !service.config.Retention.Enabled {
 		return nil, nil
 	}
-	service.lock.Lock()
-	defer service.lock.Unlock()
 	expired := retention.Expired(service.snapshots(), service.config.Now(),
 		service.config.Retention.Policy, service.protected())
 	for i, number := range expired {
@@ -37,6 +42,8 @@ func (service *Service) protected() map[uint64]bool {
 	if !service.config.Retention.ProtectMergeBases {
 		return nil
 	}
+	service.devLock.RLock()
+	defer service.devLock.RUnlock()
 	return vault.MergeBases(service.devList)
 }
 

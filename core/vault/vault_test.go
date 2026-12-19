@@ -112,3 +112,18 @@ func TestMergeBases(t *testing.T) {
 		t.Fatal("Active() is wrong")
 	}
 }
+
+func TestCheckStorage(t *testing.T) {
+	revs := []Revision{{Size: 3}, {Size: 4}}
+	cases := []struct {
+		size, limit int64
+		want        error
+	}{
+		{3, 10, nil}, {4, 10, ErrFull}, {100, 0, nil}, {100, -1, nil}, {1, 8, nil},
+	}
+	for _, test := range cases {
+		if err := CheckStorage(revs, test.size, test.limit); !errors.Is(err, test.want) || (err == nil) != (test.want == nil) {
+			t.Errorf("CheckStorage(%d, %d) = %v, want %v", test.size, test.limit, err, test.want)
+		}
+	}
+}

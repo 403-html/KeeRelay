@@ -48,7 +48,7 @@ func TestRegisterAndAuthenticate(t *testing.T) {
 
 func TestRegisterRejects(t *testing.T) {
 	fix := newFixture(t)
-	for _, name := range []string{"", " ", "a\nb", strings.Repeat("x", maxNameLen+1)} {
+	for _, name := range []string{"", " ", "a\nb", "a\u200bb", "a\u202eb", strings.Repeat("x", maxNameLen+1)} {
 		if _, _, err := fix.service.Register(name); !errors.Is(err, vault.ErrBadRequest) {
 			t.Errorf("Register(%q) error = %v", name, err)
 		}

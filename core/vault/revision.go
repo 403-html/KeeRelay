@@ -21,6 +21,7 @@ var (
 	ErrUnauthorized   = errors.New("unauthorized")
 	ErrBadRequest     = errors.New("bad request")
 	ErrCorrupt        = errors.New("stored data does not match its digest")
+	ErrFull           = errors.New("the vault has no free storage")
 )
 
 // Revision is the metadata of one immutable, encrypted KDBX snapshot.
@@ -65,4 +66,20 @@ func Find(revs []Revision, number uint64) (Revision, error) {
 		}
 	}
 	return Revision{}, ErrNotFound
+}
+
+// CheckStorage returns ErrFull if a new revision of size bytes takes the
+// revisions over limit bytes. A limit of 0 or less is no limit.
+func CheckStorage(revs []Revision, size, limit int64) error {
+	if limit <= 0 {
+		return nil
+	}
+	total := size
+	for _, rev := range revs {
+		total += rev.Size
+	}
+	if total > limit {
+		return ErrFull
+	}
+	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"crypto/rand"
 	"io"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -50,6 +51,11 @@ type Config struct {
 	Retention Retention
 	// AdminToken allows device management. Empty turns it off.
 	AdminToken string
+	// MaxStorage is the largest total size of all revisions, in bytes.
+	// 0 is no limit.
+	MaxStorage int64
+	// Logger gets the errors that do not fail a request. Nil drops them.
+	Logger *slog.Logger
 	// Now and Random are for tests. Nil uses the clock and crypto/rand.
 	Now    func() time.Time
 	Random io.Reader
@@ -61,9 +67,11 @@ type Service struct {
 	revisions Revisions
 	devices   Devices
 	events    Events
-	// lock serializes writes, so that two uploads cannot both win.
-	lock    sync.RWMutex
+	// revLock serializes writes, so that two uploads cannot both win.
+	// A call that needs both locks takes revLock first, then devLock.
+	revLock sync.RWMutex
 	revList []vault.Revision
+	devLock sync.RWMutex
 	devList []vault.Device
 }
 
@@ -74,6 +82,9 @@ func New(config Config, revisions Revisions, devices Devices, events Events) (*S
 	}
 	if config.Random == nil {
 		config.Random = rand.Reader
+	}
+	if config.Logger == nil {
+		config.Logger = slog.New(slog.DiscardHandler)
 	}
 	if err := revisions.Recover(); err != nil {
 		return nil, err
@@ -95,8 +106,8 @@ func New(config Config, revisions Revisions, devices Devices, events Events) (*S
 // Latest returns the latest revision, or vault.ErrNotFound if the vault
 // is empty.
 func (service *Service) Latest() (vault.Revision, error) {
-	service.lock.RLock()
-	defer service.lock.RUnlock()
+	service.revLock.RLock()
+	defer service.revLock.RUnlock()
 	latest, ok := vault.Latest(service.revList)
 	if !ok {
 		return vault.Revision{}, vault.ErrNotFound
@@ -106,8 +117,8 @@ func (service *Service) Latest() (vault.Revision, error) {
 
 // Revisions returns all stored revisions, the oldest first.
 func (service *Service) Revisions() []vault.Revision {
-	service.lock.RLock()
-	defer service.lock.RUnlock()
+	service.revLock.RLock()
+	defer service.revLock.RUnlock()
 	revs := slices.Clone(service.revList)
 	slices.SortFunc(revs, func(left, right vault.Revision) int {
 		return cmp.Compare(left.Number, right.Number)
@@ -117,16 +128,16 @@ func (service *Service) Revisions() []vault.Revision {
 
 // Revision returns the metadata of one revision.
 func (service *Service) Revision(number uint64) (vault.Revision, error) {
-	service.lock.RLock()
-	defer service.lock.RUnlock()
+	service.revLock.RLock()
+	defer service.revLock.RUnlock()
 	return vault.Find(service.revList, number)
 }
 
 // Download returns a revision and its data. It checks the data against
 // the SHA-256 digest in the metadata.
 func (service *Service) Download(number uint64) (vault.Revision, []byte, error) {
-	service.lock.RLock()
-	defer service.lock.RUnlock()
+	service.revLock.RLock()
+	defer service.revLock.RUnlock()
 	return service.read(number)
 }
 
