@@ -81,6 +81,7 @@ type MetaData struct {
 	MasterKeyChanged           *w.TimeWrapper `xml:"MasterKeyChanged"`
 	MasterKeyChangeRec         int64          `xml:"MasterKeyChangeRec"`
 	MasterKeyChangeForce       int64          `xml:"MasterKeyChangeForce"`
+	MasterKeyChangeForceOnce   *w.BoolWrapper `xml:"MasterKeyChangeForceOnce,omitempty"`
 	MemoryProtection           MemProtection  `xml:"MemoryProtection"`
 	CustomIcons                []CustomIcon   `xml:"CustomIcons>Icon"`
 	RecycleBinEnabled          w.BoolWrapper  `xml:"RecycleBinEnabled"`
@@ -94,9 +95,6 @@ type MetaData struct {
 	LastTopVisibleGroup        string         `xml:"LastTopVisibleGroup"`
 	Binaries                   Binaries       `xml:"Binaries>Binary,omitempty"`
 	CustomData                 []CustomData   `xml:"CustomData>Item"`
-
-	// Unknown holds child elements that the library does not model (KeeRelay patch)
-	Unknown []UnknownElement `xml:",any"`
 }
 
 func (md *MetaData) setKdbxFormatVersion(version formatVersion) {

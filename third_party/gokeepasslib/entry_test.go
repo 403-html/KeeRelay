@@ -344,10 +344,6 @@ func TestEntryUnmarshalXML(t *testing.T) {
 					Key:     "key",
 					Value:   "value",
 				}},
-				Unknown: []UnknownElement{{
-					XMLName:  xml.Name{Local: "Unknown"},
-					InnerXML: "<String><Key>Ignored</Key></String>",
-				}},
 			},
 		},
 	}

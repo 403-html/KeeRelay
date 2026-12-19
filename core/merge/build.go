@@ -60,7 +60,6 @@ func (merger *merger) build() (*gkp.Database, error) {
 		Header:      ptr(clone(*local.Header)),
 		Content: &gkp.DBContent{
 			XMLName: local.Content.XMLName,
-			Unknown: local.Content.Unknown,
 		},
 	}
 	if out.Header.IsKdbx4() {
@@ -84,7 +83,6 @@ func (merger *merger) build() (*gkp.Database, error) {
 	out.Content.Root = &gkp.RootData{
 		Groups:         []gkp.Group{root},
 		DeletedObjects: merger.deletedObjects(),
-		Unknown:        local.Content.Root.Unknown,
 	}
 	return out, nil
 }

@@ -35,7 +35,6 @@ func (tree *tree) fields(entry *gkp.Entry) map[string]string {
 		"tags":        entry.Tags,
 		"expiry":      strconv.FormatBool(entry.Times.Expires.Bool) + timeKey(entry.Times.ExpiryTime),
 		"auto_type":   hashJSON(entry.AutoType),
-		"unknown":     hashJSON(entry.Unknown),
 		"quality":     "",
 	}
 	if entry.QualityCheck != nil {
@@ -183,7 +182,6 @@ var properties = map[string]func(dst, src *gkp.Entry){
 	"tags":        func(dst, src *gkp.Entry) { dst.Tags = src.Tags },
 	"quality":     func(dst, src *gkp.Entry) { dst.QualityCheck = src.QualityCheck },
 	"auto_type":   func(dst, src *gkp.Entry) { dst.AutoType = src.AutoType },
-	"unknown":     func(dst, src *gkp.Entry) { dst.Unknown = src.Unknown },
 	"expiry": func(dst, src *gkp.Entry) {
 		dst.Times.Expires, dst.Times.ExpiryTime = src.Times.Expires, src.Times.ExpiryTime
 	},

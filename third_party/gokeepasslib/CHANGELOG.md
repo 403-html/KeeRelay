@@ -1,5 +1,8 @@
 ### TO BE RELEASED
 
+* Add `MasterKeyChangeForceOnce` to `MetaData`, so the KDBX 4.1 element is no
+  longer dropped when a database is decoded and encoded again
+
 ### v3.7.1
 
 * Return an error instead of panicking when decoding a truncated or corrupted

@@ -40,10 +40,11 @@ active releases (v3.7.1, October 2026). It reads and writes KDBX 3.1, 4.0
 and 4.1. It supports AES, ChaCha20 and Twofish, AES-KDF and Argon2, key
 files, protected values and attachments. Its tests use files from KeePass.
 
-It has one gap: it drops XML elements that it does not model. Data from
-newer KeePass versions or other clients can be lost. KeeRelay uses a
-patched copy that keeps these elements. See `third_party/PATCHES.md`.
-The plan is to send the patch upstream.
+It has one gap: it drops XML elements that it does not model. Against
+the KDBX 4.1 schema, only `MasterKeyChangeForceOnce` is missing.
+KeeRelay uses a patched copy that adds this field. KeePass and KeePassXC
+also drop unknown elements, so KeeRelay does not keep them.
+See `third_party/PATCHES.md`.
 
 ## Merge rules
 
@@ -51,7 +52,7 @@ The merge identifies entries and groups by UUID. It never uses titles.
 If both sides change one entry, the merge compares it field by field.
 A field is one string field (for example `Password` or `otp`), one
 attachment (by name), one custom data key, or one property (icon,
-colors, tags, expiry, auto-type, override URL, unknown elements).
+colors, tags, expiry, auto-type, override URL).
 Access times, the location and the history are not fields.
 
 | Travel (remote) | Home (local) | Result |

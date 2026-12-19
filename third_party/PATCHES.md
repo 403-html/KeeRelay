@@ -8,23 +8,19 @@
 
 ### Why we use a patched copy
 
-KeeRelay must keep all data in a database, also data that it does not
-know. Upstream skips XML elements that it does not model. A merge with
-upstream can drop data that other KeePass clients wrote.
+KeeRelay must keep all KDBX 4.1 data in a database. Upstream does not
+model `MasterKeyChangeForceOnce`, so a decode and an encode drop it.
 
 ### What the patch changes
 
-1. `unknown.go` (new): the `UnknownElement` type. It keeps an element
-   verbatim: name, attributes and inner XML.
-2. `Entry`, `Group`, `MetaData`, `RootData` and `DBContent` get an
-   `Unknown []UnknownElement` field with the `xml:",any"` tag.
-   The decoder keeps unknown children there. The encoder writes them back.
-3. `Group` decoding: before, the decoder read the children of an unknown
-   element as children of the group. Now it keeps the unknown element.
-4. If an unknown element has a `Protected="True"` value, decoding fails with
-   `ErrProtectedUnknownElement`. The inner random stream must stay in order.
-   The library cannot do this for values it does not model.
-5. `entry_test.go`: the test now expects the unknown element to stay.
+1. `meta_data.go`: `MetaData` gets the `MasterKeyChangeForceOnce` field,
+   a `*w.BoolWrapper` with `omitempty`. A file without the element stays
+   without it.
+2. `meta_data_test.go`: a test decodes and encodes the field.
+3. `CHANGELOG.md`: an entry for the field.
+
+Elements that the library does not model are still dropped. KeePass and
+KeePassXC also drop them.
 
 The `examples/` folder and `docker-compose.yml` are removed.
 

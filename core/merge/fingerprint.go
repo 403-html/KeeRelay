@@ -26,20 +26,19 @@ type keyValue struct {
 // entryContent is the part of an entry that a user changes.
 // Access times, the location and the history are not in it.
 type entryContent struct {
-	Icon       int64                `json:"icon"`
-	Custom     string               `json:"custom_icon"`
-	Foreground string               `json:"fg"`
-	Background string               `json:"bg"`
-	URL        string               `json:"override_url"`
-	Quality    *bool                `json:"quality,omitempty"`
-	Tags       string               `json:"tags"`
-	Expires    bool                 `json:"expires"`
-	Expiry     string               `json:"expiry"`
-	Values     []keyValue           `json:"values"`
-	Binaries   []keyValue           `json:"binaries"`
-	AutoType   gkp.AutoTypeData     `json:"auto_type"`
-	Data       []keyValue           `json:"custom_data"`
-	Unknown    []gkp.UnknownElement `json:"unknown"`
+	Icon       int64            `json:"icon"`
+	Custom     string           `json:"custom_icon"`
+	Foreground string           `json:"fg"`
+	Background string           `json:"bg"`
+	URL        string           `json:"override_url"`
+	Quality    *bool            `json:"quality,omitempty"`
+	Tags       string           `json:"tags"`
+	Expires    bool             `json:"expires"`
+	Expiry     string           `json:"expiry"`
+	Values     []keyValue       `json:"values"`
+	Binaries   []keyValue       `json:"binaries"`
+	AutoType   gkp.AutoTypeData `json:"auto_type"`
+	Data       []keyValue       `json:"custom_data"`
 }
 
 // entryFP returns a hash of the content of e. Binary references in e
@@ -56,7 +55,6 @@ func (tree *tree) entryFP(entry *gkp.Entry) string {
 		Expiry:     timeKey(entry.Times.ExpiryTime),
 		AutoType:   entry.AutoType,
 		Data:       customKV(entry.CustomData),
-		Unknown:    entry.Unknown,
 	}
 	if entry.QualityCheck != nil {
 		quality := entry.QualityCheck.Bool
@@ -76,18 +74,17 @@ func (tree *tree) entryFP(entry *gkp.Entry) string {
 
 // groupContent is the part of a group that a user changes.
 type groupContent struct {
-	Name     string               `json:"name"`
-	Notes    string               `json:"notes"`
-	Icon     int64                `json:"icon"`
-	Custom   string               `json:"custom_icon"`
-	Expires  bool                 `json:"expires"`
-	Expiry   string               `json:"expiry"`
-	AutoSeq  string               `json:"auto_type_sequence"`
-	AutoType *bool                `json:"auto_type"`
-	Search   *bool                `json:"search"`
-	Tags     string               `json:"tags"`
-	Data     []keyValue           `json:"custom_data"`
-	Unknown  []gkp.UnknownElement `json:"unknown"`
+	Name     string     `json:"name"`
+	Notes    string     `json:"notes"`
+	Icon     int64      `json:"icon"`
+	Custom   string     `json:"custom_icon"`
+	Expires  bool       `json:"expires"`
+	Expiry   string     `json:"expiry"`
+	AutoSeq  string     `json:"auto_type_sequence"`
+	AutoType *bool      `json:"auto_type"`
+	Search   *bool      `json:"search"`
+	Tags     string     `json:"tags"`
+	Data     []keyValue `json:"custom_data"`
 }
 
 func groupFP(group *gkp.Group) string {
@@ -103,7 +100,6 @@ func groupFP(group *gkp.Group) string {
 		Search:   nullBool(group.EnableSearching),
 		Tags:     group.Tags,
 		Data:     customKV(group.CustomData),
-		Unknown:  group.Unknown,
 	})
 }
 

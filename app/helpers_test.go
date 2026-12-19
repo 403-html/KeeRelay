@@ -4,7 +4,6 @@
 package app_test
 
 import (
-	"encoding/xml"
 	"os"
 	"path/filepath"
 	"testing"
@@ -56,9 +55,7 @@ func newBase(t *testing.T, opts ...gkp.DatabaseOption) *gkp.Database {
 	db.Content.Meta.DatabaseName = "Vault"
 	db.Content.Meta.HistoryMaxItems = 10
 	db.Content.Meta.CustomData = []gkp.CustomData{{Key: "plugin", Value: "1"}}
-	db.Content.Meta.Unknown = []gkp.UnknownElement{{
-		XMLName: xml.Name{Local: "FutureSetting"}, InnerXML: "keep me",
-	}}
+	db.Content.Meta.MasterKeyChangeForceOnce = &wrappers.BoolWrapper{Bool: true}
 	root := &db.Content.Root.Groups[0]
 	root.Name = "Root"
 	root.Entries = nil
@@ -82,9 +79,6 @@ func githubEntry(db *gkp.Database) gkp.Entry {
 	bin := db.AddBinary([]byte("ssh-ed25519 AAAA attachment bytes"))
 	entry.Binaries = []gkp.BinaryReference{bin.CreateReference("id_ed25519.pub")}
 	entry.CustomData = []gkp.CustomData{{Key: "KPXC_BROWSER", Value: "x"}}
-	entry.Unknown = []gkp.UnknownElement{{
-		XMLName: xml.Name{Local: "FutureField"}, InnerXML: "<A>1</A>",
-	}}
 	oldest := newEntry("GitHub", "tim", "old-pass-1")
 	oldest.UUID = entry.UUID
 	oldest.Times.LastModificationTime = wrapTime(baseTime.Add(-48 * time.Hour))

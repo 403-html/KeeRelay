@@ -17,9 +17,6 @@ func WithRootDataFormattedTime(formatted bool) RootDataOption {
 type RootData struct {
 	Groups         []Group             `xml:"Group"`
 	DeletedObjects []DeletedObjectData `xml:"DeletedObjects>DeletedObject"`
-
-	// Unknown holds child elements that the library does not model (KeeRelay patch)
-	Unknown []UnknownElement `xml:",any"`
 }
 
 // NewRootData returns a RootData struct with good defaults

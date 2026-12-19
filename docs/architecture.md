@@ -36,10 +36,9 @@ if a package imports a layer that it must not know.
 
 The domain uses the database types of gokeepasslib, for example
 `gkp.Entry` and `gkp.Group`, as its data model. These types hold every
-KDBX field, and the patched copy also holds unknown XML elements. A
-separate domain model would have to copy each field, and a field that
-the copy misses would be lost in a merge. The domain does not use the
-encoder, the decoder or the files of gokeepasslib. Only
+KDBX field. A separate domain model would have to copy each field, and
+a field that the copy misses would be lost in a merge. The domain does
+not use the encoder, the decoder or the files of gokeepasslib. Only
 `adapter/kdbxfile` does.
 
 ## Tests

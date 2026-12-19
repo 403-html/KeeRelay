@@ -268,9 +268,6 @@ func TestPreservesFieldsAndAttachments(t *testing.T) {
 	if len(github.CustomData) != 1 || github.CustomData[0].Key != "KPXC_BROWSER" {
 		t.Fatal("entry custom data is lost")
 	}
-	if len(github.Unknown) != 1 || github.Unknown[0].XMLName.Local != "FutureField" {
-		t.Fatal("unknown entry element is lost")
-	}
 }
 
 func TestPreservesSettings(t *testing.T) {
@@ -284,8 +281,8 @@ func TestPreservesSettings(t *testing.T) {
 	if len(meta.CustomData) != 1 || meta.CustomData[0].Value != "1" {
 		t.Fatal("meta custom data is lost")
 	}
-	if len(meta.Unknown) != 1 || meta.Unknown[0].InnerXML != "keep me" {
-		t.Fatal("unknown meta element is lost")
+	if meta.MasterKeyChangeForceOnce == nil || !meta.MasterKeyChangeForceOnce.Bool {
+		t.Fatal("MasterKeyChangeForceOnce is lost")
 	}
 }
 

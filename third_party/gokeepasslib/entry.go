@@ -38,9 +38,6 @@ type Entry struct {
 	CustomData          []CustomData      `xml:"CustomData>Item"`
 	Histories           []History         `xml:"History"`
 
-	// Unknown holds child elements that the library does not model (KeeRelay patch)
-	Unknown []UnknownElement `xml:",any"`
-
 	// childOrder is the order of the values and histories in the XML document.
 	// The inner random stream has to be consumed in this order when unlocking
 	childOrder []xmlChild `xml:"-"`
@@ -152,12 +149,8 @@ func unmarshalEntryToken(e *Entry, d *xml.Decoder, element xml.StartElement) err
 
 		e.CustomData = append(e.CustomData, customData.Items...)
 	default:
-		// KeeRelay patch: keep unknown elements instead of dropping them
-		unknown, err := decodeUnknownElement(d, element)
-		if err != nil {
-			return err
-		}
-		e.Unknown = append(e.Unknown, unknown)
+		// Unknown elements are ignored, as they were by the default decoding
+		return d.Skip()
 	}
 
 	return nil

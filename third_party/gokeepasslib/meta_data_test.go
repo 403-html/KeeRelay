@@ -1,7 +1,9 @@
 package gokeepasslib
 
 import (
+	"encoding/xml"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -204,6 +206,43 @@ func TestMetaDataSetKdbxFormatVersion(t *testing.T) {
 			}
 			if md.EntryTemplatesGroupChanged.Formatted != c.expectedFormattedValue {
 				t.Errorf("Failed to set EntryTemplatesGroupChanged formatted value accordingly")
+			}
+		})
+	}
+}
+
+func TestMetaDataMasterKeyChangeForceOnce(t *testing.T) {
+	cases := []struct {
+		title string
+		input string
+		want  string
+	}{
+		{
+			title: "set",
+			input: "<Meta><MasterKeyChangeForceOnce>True</MasterKeyChangeForceOnce></Meta>",
+			want:  "<MasterKeyChangeForceOnce>True</MasterKeyChangeForceOnce>",
+		},
+		{
+			title: "not set",
+			input: "<Meta></Meta>",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.title, func(t *testing.T) {
+			var meta MetaData
+			if err := xml.Unmarshal([]byte(c.input), &meta); err != nil {
+				t.Fatal(err)
+			}
+			out, err := xml.Marshal(meta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			has := strings.Contains(string(out), "MasterKeyChangeForceOnce")
+			if c.want == "" && has {
+				t.Fatalf("unexpected element in %s", out)
+			}
+			if c.want != "" && !strings.Contains(string(out), c.want) {
+				t.Fatalf("expected %s in %s", c.want, out)
 			}
 		})
 	}
