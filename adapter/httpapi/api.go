@@ -39,17 +39,33 @@ type Config struct {
 	MaxUpload int64
 	// KeepAlive is the time between SSE comments that keep a stream open.
 	KeepAlive time.Duration
+	// MaxTransfers is the most uploads and downloads that run at once.
+	MaxTransfers int
+	// MaxFailures failed logins in FailWindow block a client address.
+	MaxFailures int
+	FailWindow  time.Duration
+	// BehindProxy takes the client address from X-Forwarded-For.
+	BehindProxy bool
+	// Now is for tests. Nil uses the clock.
+	Now func() time.Time
 }
 
 // API serves the HTTP requests.
 type API struct {
-	config Config
-	mux    *http.ServeMux
+	config    Config
+	mux       *http.ServeMux
+	limiter   *limiter
+	transfers chan struct{}
 }
 
-// New returns the API with all routes.
+// New returns the API with all routes. A zero limit takes its default.
 func New(config Config) *API {
-	api := &API{config: config, mux: http.NewServeMux()}
+	config = withDefaults(config)
+	api := &API{
+		config: config, mux: http.NewServeMux(),
+		limiter:   newLimiter(config.MaxFailures, config.FailWindow, config.Now),
+		transfers: make(chan struct{}, config.MaxTransfers),
+	}
 	routes := map[string]http.HandlerFunc{
 		"GET /healthz":                        api.health,
 		"GET /v1/vault":                       api.device(api.latest),
@@ -86,6 +102,22 @@ func (api *API) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 		slog.String("device", info.device),
 	)
+}
+
+func withDefaults(config Config) Config {
+	if config.MaxTransfers <= 0 {
+		config.MaxTransfers = defaultTransfers
+	}
+	if config.MaxFailures <= 0 {
+		config.MaxFailures = defaultFailures
+	}
+	if config.FailWindow <= 0 {
+		config.FailWindow = defaultWindow
+	}
+	if config.Now == nil {
+		config.Now = time.Now
+	}
+	return config
 }
 
 func (api *API) health(writer http.ResponseWriter, _ *http.Request) {

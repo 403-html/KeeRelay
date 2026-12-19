@@ -25,6 +25,7 @@ var statusOf = []struct {
 	{vault.ErrBadDigest, http.StatusBadRequest},
 	{vault.ErrBadRequest, http.StatusBadRequest},
 	{vault.ErrDigest, http.StatusUnprocessableEntity},
+	{vault.ErrFull, http.StatusInsufficientStorage},
 }
 
 // fail writes an error response. An unknown error is a server error.
@@ -60,14 +61,25 @@ func writeJSON(writer http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(writer).Encode(value)
 }
 
-// revisionJSON is a revision in a response, with its ETag.
+// revisionJSON is a revision in a response, with its ETag. It does not
+// name the uploader. Mine tells the device that it made the revision.
 type revisionJSON struct {
-	vault.Revision
-	ETag string `json:"etag"`
+	Number       uint64    `json:"revision"`
+	ETag         string    `json:"etag"`
+	SHA256       string    `json:"sha256"`
+	Size         int64     `json:"size"`
+	Created      time.Time `json:"created"`
+	Parent       uint64    `json:"parent"`
+	RestoredFrom uint64    `json:"restored_from,omitempty"`
+	Mine         bool      `json:"mine"`
 }
 
-func revisionBody(rev vault.Revision) revisionJSON {
-	return revisionJSON{Revision: rev, ETag: rev.ETag()}
+func revisionBody(rev vault.Revision, viewer string) revisionJSON {
+	return revisionJSON{
+		Number: rev.Number, ETag: rev.ETag(), SHA256: rev.SHA256, Size: rev.Size,
+		Created: rev.Created, Parent: rev.Parent, RestoredFrom: rev.RestoredFrom,
+		Mine: rev.Device == viewer,
+	}
 }
 
 // deviceJSON is a device in a response, without its token digest.

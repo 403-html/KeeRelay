@@ -22,14 +22,14 @@ const (
 	maxJSONBody    = 4096
 )
 
-func (api *API) latest(writer http.ResponseWriter, request *http.Request, _ vault.Device) {
+func (api *API) latest(writer http.ResponseWriter, request *http.Request, device vault.Device) {
 	rev, err := api.config.Vault.Latest()
 	if err != nil {
 		api.fail(writer, request, err)
 		return
 	}
 	writer.Header().Set("ETag", rev.ETag())
-	writeJSON(writer, http.StatusOK, revisionBody(rev))
+	writeJSON(writer, http.StatusOK, revisionBody(rev, device.DeviceID))
 }
 
 func (api *API) downloadLatest(writer http.ResponseWriter, request *http.Request, _ vault.Device) {
@@ -62,6 +62,11 @@ func (api *API) sendFile(writer http.ResponseWriter, request *http.Request, numb
 		writer.WriteHeader(http.StatusNotModified)
 		return
 	}
+	release, ok := api.acquire(request)
+	if !ok {
+		return
+	}
+	defer release()
 	rev, data, err := api.config.Vault.Download(number)
 	if err != nil {
 		api.fail(writer, request, err)
@@ -79,6 +84,11 @@ func (api *API) sendFile(writer http.ResponseWriter, request *http.Request, numb
 }
 
 func (api *API) upload(writer http.ResponseWriter, request *http.Request, device vault.Device) {
+	release, ok := api.acquire(request)
+	if !ok {
+		return
+	}
+	defer release()
 	data, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, api.config.MaxUpload))
 	if err != nil {
 		api.fail(writer, request, err)
@@ -88,7 +98,7 @@ func (api *API) upload(writer http.ResponseWriter, request *http.Request, device
 		Device: device.DeviceID, Preconditions: preconditions(request),
 		Digest: request.Header.Get(headerDigest), Data: data,
 	})
-	api.created(writer, request, rev, err)
+	api.created(writer, request, rev, device, err)
 }
 
 func (api *API) restore(writer http.ResponseWriter, request *http.Request, device vault.Device) {
@@ -98,34 +108,34 @@ func (api *API) restore(writer http.ResponseWriter, request *http.Request, devic
 		return
 	}
 	rev, err := api.config.Vault.Restore(device.DeviceID, number, preconditions(request))
-	api.created(writer, request, rev, err)
+	api.created(writer, request, rev, device, err)
 }
 
-func (api *API) created(writer http.ResponseWriter, request *http.Request, rev vault.Revision, err error) {
+func (api *API) created(writer http.ResponseWriter, request *http.Request, rev vault.Revision, device vault.Device, err error) {
 	if err != nil {
 		api.fail(writer, request, err)
 		return
 	}
 	writer.Header().Set("ETag", rev.ETag())
 	writer.Header().Set("Location", fmt.Sprintf("/v1/revisions/%d", rev.Number))
-	writeJSON(writer, http.StatusCreated, revisionBody(rev))
+	writeJSON(writer, http.StatusCreated, revisionBody(rev, device.DeviceID))
 }
 
-func (api *API) revisions(writer http.ResponseWriter, _ *http.Request, _ vault.Device) {
+func (api *API) revisions(writer http.ResponseWriter, _ *http.Request, device vault.Device) {
 	revs := api.config.Vault.Revisions()
 	body := make([]revisionJSON, len(revs))
 	for i, rev := range revs {
-		body[i] = revisionBody(rev)
+		body[i] = revisionBody(rev, device.DeviceID)
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"revisions": body})
 }
 
-func (api *API) revision(writer http.ResponseWriter, request *http.Request, _ vault.Device) {
+func (api *API) revision(writer http.ResponseWriter, request *http.Request, device vault.Device) {
 	number, err := pathNumber(request)
 	if err == nil {
 		var rev vault.Revision
 		if rev, err = api.config.Vault.Revision(number); err == nil {
-			writeJSON(writer, http.StatusOK, revisionBody(rev))
+			writeJSON(writer, http.StatusOK, revisionBody(rev, device.DeviceID))
 			return
 		}
 	}
@@ -177,4 +187,15 @@ func readJSON(writer http.ResponseWriter, request *http.Request, value any) erro
 		return fmt.Errorf("%w: the JSON body is not valid", vault.ErrBadRequest)
 	}
 	return nil
+}
+
+// acquire waits for a free transfer slot. Each transfer holds a whole
+// KDBX file in memory, so the slots limit the memory use.
+func (api *API) acquire(request *http.Request) (func(), bool) {
+	select {
+	case api.transfers <- struct{}{}:
+		return func() { <-api.transfers }, true
+	case <-request.Context().Done():
+		return nil, false
+	}
 }

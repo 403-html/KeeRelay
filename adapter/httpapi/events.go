@@ -103,6 +103,11 @@ func (api *API) events(writer http.ResponseWriter, request *http.Request, device
 		return
 	}
 	defer api.config.Hub.unsubscribe(sub)
+	// A revoke between the first check and subscribe misses this stream.
+	if _, err := api.config.Vault.Authenticate(bearer(request)); err != nil {
+		api.fail(writer, request, err)
+		return
+	}
 	stream := http.NewResponseController(writer)
 	if err := noDeadlines(stream); err != nil {
 		return
@@ -113,7 +118,7 @@ func (api *API) events(writer http.ResponseWriter, request *http.Request, device
 	header.Set("X-Accel-Buffering", "no")
 	writer.WriteHeader(http.StatusOK)
 	if rev, err := api.config.Vault.Latest(); err == nil {
-		sendEvent(writer, rev)
+		sendEvent(writer, rev, device.DeviceID)
 	}
 	api.stream(writer, request, stream, sub)
 }
@@ -131,7 +136,7 @@ func (api *API) stream(writer http.ResponseWriter, request *http.Request, stream
 		case <-sub.done:
 			return
 		case rev := <-sub.revs:
-			sendEvent(writer, rev)
+			sendEvent(writer, rev, sub.device)
 		case <-ticker.C:
 			_, _ = fmt.Fprint(writer, ": keep-alive\n\n")
 		}
@@ -141,14 +146,15 @@ func (api *API) stream(writer http.ResponseWriter, request *http.Request, stream
 // noDeadlines lets an event stream stay open longer than the timeouts
 // of the server. A writer without deadlines is not an error.
 func noDeadlines(stream *http.ResponseController) error {
-	err := errors.Join(stream.SetReadDeadline(time.Time{}), stream.SetWriteDeadline(time.Time{}))
-	if errors.Is(err, http.ErrNotSupported) {
-		return nil
+	for _, set := range []func(time.Time) error{stream.SetReadDeadline, stream.SetWriteDeadline} {
+		if err := set(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
-func sendEvent(writer http.ResponseWriter, rev vault.Revision) {
-	data, _ := json.Marshal(revisionBody(rev))
+func sendEvent(writer http.ResponseWriter, rev vault.Revision, viewer string) {
+	data, _ := json.Marshal(revisionBody(rev, viewer))
 	_, _ = fmt.Fprintf(writer, "id: %d\nevent: revision\ndata: %s\n\n", rev.Number, data)
 }
