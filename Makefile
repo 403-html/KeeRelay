@@ -4,9 +4,9 @@ GOLANGCI_VERSION := v2.16.0
 BIN := $(CURDIR)/bin
 GOLANGCI := $(BIN)/golangci-lint
 
-.PHONY: check vet tidy lint conventions test commits branch hooks build
+.PHONY: check vet tidy lint conventions test test-vendor commits branch hooks build
 
-check: vet tidy lint conventions test
+check: vet tidy lint conventions test test-vendor
 
 build:
 	go build ./...
@@ -29,6 +29,10 @@ conventions:
 
 test:
 	go test -race -count=1 ./...
+
+# The patched gokeepasslib copy has its own module and tests.
+test-vendor:
+	cd third_party/gokeepasslib && go test -count=1 ./...
 
 # Use the git hooks in .githooks. Run this once after you clone.
 hooks:
