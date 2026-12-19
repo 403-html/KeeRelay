@@ -1,0 +1,23 @@
+# KeeRelay server configuration. See docs/server.md.
+listen: ":8443"
+data_dir: /data
+# The largest KDBX file that the server accepts, in bytes (64 MiB).
+max_upload_size: 67108864
+
+tls:
+  cert_file: /certs/cert.pem
+  key_file: /certs/key.pem
+  # Set to true and remove the two files above if a reverse proxy
+  # terminates TLS. The server then serves plain HTTP.
+  behind_proxy: false
+
+retention:
+  enabled: true
+  recent: 10
+  daily: 7
+  weekly: 4
+  monthly: 12
+  yearly: 3
+  timezone: UTC
+  cleanup_interval: 24h
+  protect_merge_bases: true
