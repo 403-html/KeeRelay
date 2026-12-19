@@ -1,0 +1,3 @@
+#!/bin/sh
+# Check the commit message before git makes the commit.
+exec go run ./tools/conventions message "$1"

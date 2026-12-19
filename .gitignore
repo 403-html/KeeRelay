@@ -1,0 +1,6 @@
+bin/
+*.kdbx
+!third_party/**/*.kdbx
+merge-report.json
+third_party/gokeepasslib/tests/new.kdbx
+third_party/gokeepasslib/tests/*/tmp.kdbx

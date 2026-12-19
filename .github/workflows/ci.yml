@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  # edited: check the PR title and text again after each change.
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: make check
+        run: make check
+      - name: commit messages
+        if: github.event_name == 'pull_request'
+        run: make commits RANGE=origin/${{ github.base_ref }}..${{ github.event.pull_request.head.sha }}
+      - name: branch name
+        if: github.event_name == 'pull_request'
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: go run ./tools/conventions branch "$BRANCH"
+      - name: pull request text
+        if: github.event_name == 'pull_request'
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: go run ./tools/conventions body "$BODY"
+      - name: pull request title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: go run ./tools/conventions title "$TITLE"
