@@ -5,6 +5,7 @@ package merge
 
 import (
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -115,9 +116,6 @@ func patch(dst, src *gkp.Entry, keys []string) {
 			patchProperty(dst, src, key)
 		}
 	}
-	if newer(src, dst) {
-		dst.Times.LastModificationTime = clone(src.Times.LastModificationTime)
-	}
 }
 
 // coversDiff reports whether keys hold every field where local and
@@ -149,60 +147,29 @@ func splitKey(key string) (prefix, name string) {
 	return "", key
 }
 
-func newer(left, right *gkp.Entry) bool {
-	leftTime, rightTime := left.Times.LastModificationTime, right.Times.LastModificationTime
-	return leftTime != nil && (rightTime == nil || leftTime.Time.After(rightTime.Time))
-}
-
 func patchValue(dst, src *gkp.Entry, key string) {
-	i, j := dst.GetIndex(key), src.GetIndex(key)
-	switch {
-	case j < 0 && i >= 0:
-		dst.Values = append(dst.Values[:i], dst.Values[i+1:]...)
-	case j >= 0 && i >= 0:
-		dst.Values[i] = src.Values[j]
-	case j >= 0:
-		dst.Values = append(dst.Values, src.Values[j])
-	}
+	patchSlice(&dst.Values, src.Values, func(value gkp.ValueData) bool { return value.Key == key })
 }
 
 func patchBinary(dst, src *gkp.Entry, name string) {
-	find := func(entry *gkp.Entry) int {
-		for i, binary := range entry.Binaries {
-			if binary.Name == name {
-				return i
-			}
-		}
-		return -1
-	}
-	i, j := find(dst), find(src)
-	switch {
-	case j < 0 && i >= 0:
-		dst.Binaries = append(dst.Binaries[:i], dst.Binaries[i+1:]...)
-	case j >= 0 && i >= 0:
-		dst.Binaries[i] = src.Binaries[j]
-	case j >= 0:
-		dst.Binaries = append(dst.Binaries, src.Binaries[j])
-	}
+	patchSlice(&dst.Binaries, src.Binaries, func(ref gkp.BinaryReference) bool { return ref.Name == name })
 }
 
 func patchCustom(dst, src *gkp.Entry, key string) {
-	find := func(entry *gkp.Entry) int {
-		for i, custom := range entry.CustomData {
-			if custom.Key == key {
-				return i
-			}
-		}
-		return -1
-	}
-	i, j := find(dst), find(src)
+	patchSlice(&dst.CustomData, src.CustomData, func(custom gkp.CustomData) bool { return custom.Key == key })
+}
+
+// patchSlice makes the item that match finds in dst the same as in src.
+// It removes, replaces or appends the item.
+func patchSlice[Item any](dst *[]Item, src []Item, match func(Item) bool) {
+	i, j := slices.IndexFunc(*dst, match), slices.IndexFunc(src, match)
 	switch {
 	case j < 0 && i >= 0:
-		dst.CustomData = append(dst.CustomData[:i], dst.CustomData[i+1:]...)
+		*dst = slices.Delete(*dst, i, i+1)
 	case j >= 0 && i >= 0:
-		dst.CustomData[i] = src.CustomData[j]
+		(*dst)[i] = src[j]
 	case j >= 0:
-		dst.CustomData = append(dst.CustomData, src.CustomData[j])
+		*dst = append(*dst, src[j])
 	}
 }
 

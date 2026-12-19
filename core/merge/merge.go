@@ -6,9 +6,10 @@
 package merge
 
 import (
+	"bytes"
 	"encoding/hex"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	gkp "github.com/tobischo/gokeepasslib/v3"
@@ -152,8 +153,13 @@ func (merger *merger) allIDs(groups bool) []uuid {
 	for id := range seen {
 		ids = append(ids, id)
 	}
-	sort.Slice(ids, func(i, j int) bool { return hexID(ids[i]) < hexID(ids[j]) })
+	sortIDs(ids)
 	return ids
+}
+
+// sortIDs sorts ids by their bytes, which is also the order of hexID.
+func sortIDs(ids []uuid) {
+	slices.SortFunc(ids, func(left, right uuid) int { return bytes.Compare(left[:], right[:]) })
 }
 
 func (merger *merger) entryItem(id uuid) item {
@@ -205,9 +211,6 @@ func (merger *merger) keepGroup(id uuid) {
 		decision.conflict = item.conflict(DeleteNonEmpty, merger.useChoice(id),
 			"kept group, it has kept children")
 		merger.groups[id] = decision
-		if id == merger.trees[iLocal].root {
-			return
-		}
 		id = decision.parent
 	}
 }
@@ -234,6 +237,9 @@ func firstSide(item item) int {
 // breakCycles undoes group moves that make a cycle.
 func (merger *merger) breakCycles() {
 	for _, id := range merger.allIDs(true) {
+		if !merger.groups[id].keep {
+			continue
+		}
 		for merger.inCycle(id) {
 			decision := merger.groups[id]
 			item := merger.gitems[id]
@@ -250,13 +256,17 @@ func (merger *merger) breakCycles() {
 	}
 }
 
+// inCycle reports whether the parents of a kept group lead back to it.
+// keepParents makes sure that all these parents are kept.
 func (merger *merger) inCycle(id uuid) bool {
 	root := merger.trees[iLocal].root
 	seen := map[uuid]bool{}
 	for cur := id; cur != root; cur = merger.groups[cur].parent {
-		decision, ok := merger.groups[cur]
-		if !ok || !decision.keep || seen[cur] {
-			return ok && seen[cur]
+		if seen[cur] {
+			return true
+		}
+		if _, ok := merger.groups[cur]; !ok {
+			return false
 		}
 		seen[cur] = true
 	}

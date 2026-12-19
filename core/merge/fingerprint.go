@@ -4,10 +4,12 @@
 package merge
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"sort"
+	"slices"
+	"strings"
 	"time"
 
 	gkp "github.com/tobischo/gokeepasslib/v3"
@@ -123,11 +125,8 @@ func customKV(items []gkp.CustomData) []keyValue {
 }
 
 func sortKV(pairs []keyValue) {
-	sort.SliceStable(pairs, func(i, j int) bool {
-		if pairs[i].Key != pairs[j].Key {
-			return pairs[i].Key < pairs[j].Key
-		}
-		return pairs[i].Value < pairs[j].Value
+	slices.SortStableFunc(pairs, func(left, right keyValue) int {
+		return cmp.Or(strings.Compare(left.Key, right.Key), strings.Compare(left.Value, right.Value))
 	})
 }
 

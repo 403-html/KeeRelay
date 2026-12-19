@@ -5,7 +5,7 @@ BIN := $(CURDIR)/bin
 GOLANGCI := $(BIN)/golangci-lint
 GREMLINS_VERSION := v0.9.2
 GREMLINS := $(BIN)/gremlins
-MUTATION_THRESHOLD := 80
+MUTATION_THRESHOLD := 100
 
 .PHONY: check vet tidy lint conventions test test-vendor mutation commits branch hooks build
 
@@ -43,7 +43,8 @@ $(GREMLINS):
 # Mutation tests for the merge rules. They are slow, so check does not run them.
 mutation: $(GREMLINS)
 	$(GREMLINS) unleash --cross-package --coverpkg ./core/merge --workers 3 \
-		--timeout-min 120s --threshold-efficacy $(MUTATION_THRESHOLD) ./core/merge
+		--timeout-min 120s --threshold-efficacy $(MUTATION_THRESHOLD) \
+		--threshold-mcover $(MUTATION_THRESHOLD) ./core/merge
 
 # Use the git hooks in .githooks. Run this once after you clone.
 hooks:

@@ -73,6 +73,10 @@ replies.
 - `make mutation` runs mutation tests on `core/merge` with `gremlins`.
   It is slow, so `make check` does not run it. Run it when you change
   the merge rules.
+  - The tests of `core/merge` must kill 100% of the mutants and reach
+    100% of them.
+  - A mutant that no test can kill is a sign of code that is too
+    complex. Simplify the code. Do not exclude the mutant.
 - Hooks block forbidden text before it is written:
   - `.githooks/commit-msg` checks each commit message. Run `make hooks`
     once after you clone.

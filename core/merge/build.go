@@ -5,9 +5,11 @@ package merge
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
+	"strings"
 
 	gkp "github.com/tobischo/gokeepasslib/v3"
 	"github.com/tobischo/gokeepasslib/v3/wrappers"
@@ -106,12 +108,9 @@ func (builder *builder) kids(ids []uuid, decisions map[uuid]decision, groups boo
 		rank[id] = builder.rank(id, decision.parent, groups)
 	}
 	for _, list := range out {
-		sort.SliceStable(list, func(i, j int) bool {
-			left, right := rank[list[i]], rank[list[j]]
-			if left[0] != right[0] {
-				return left[0] < right[0]
-			}
-			return left[1] < right[1]
+		slices.SortStableFunc(list, func(leftID, rightID uuid) int {
+			left, right := rank[leftID], rank[rightID]
+			return cmp.Or(cmp.Compare(left[0], right[0]), cmp.Compare(left[1], right[1]))
 		})
 	}
 	return out
@@ -175,10 +174,7 @@ func (builder *builder) entry(id uuid) (gkp.Entry, error) {
 			return entry, err
 		}
 		current = builder.patchedKey(id, decision)
-		if current == "" {
-			// The entry is a new version. It must not share a time with a side.
-			entry.Times.LastModificationTime = &wrappers.TimeWrapper{Time: builder.merger.now()}
-		}
+		builder.patchTime(&entry, id, current)
 	}
 	hist, err := builder.history(id, decision, current)
 	if err != nil {
@@ -209,6 +205,17 @@ func (builder *builder) mover(id uuid, decision decision, groups bool) *node {
 		}
 	}
 	return nil
+}
+
+// patchTime sets the time of a patched entry. An entry equal to remote
+// gets the time of remote. A new version gets the merge time.
+func (builder *builder) patchTime(entry *gkp.Entry, id uuid, current string) {
+	if current != "" {
+		remote := builder.merger.trees[iRemote].entries[id].entry
+		entry.Times.LastModificationTime = clone(remote.Times.LastModificationTime)
+		return
+	}
+	entry.Times.LastModificationTime = &wrappers.TimeWrapper{Time: builder.merger.now()}
 }
 
 // patchedKey returns the version key of the remote entry if the patched
@@ -254,7 +261,9 @@ func (builder *builder) history(id uuid, decision decision, current string) ([]g
 			versions.add(builder.merger.trees[i], node.entry)
 		}
 	}
-	sort.SliceStable(versions.list, func(i, j int) bool { return versions.list[i].key < versions.list[j].key })
+	slices.SortStableFunc(versions.list, func(left, right version) int {
+		return strings.Compare(left.key, right.key)
+	})
 	out := make([]gkp.Entry, 0, len(versions.list))
 	for _, version := range versions.list {
 		entry := clone(*version.entry)

@@ -4,8 +4,6 @@
 package merge
 
 import (
-	"sort"
-
 	gkp "github.com/tobischo/gokeepasslib/v3"
 	"github.com/tobischo/gokeepasslib/v3/wrappers"
 )
@@ -153,6 +151,6 @@ func (merger *merger) newDeletions(seen map[uuid]bool) []uuid {
 			}
 		}
 	}
-	sort.Slice(added, func(i, j int) bool { return hexID(added[i]) < hexID(added[j]) })
+	sortIDs(added)
 	return added
 }
