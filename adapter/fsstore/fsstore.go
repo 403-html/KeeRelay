@@ -29,6 +29,7 @@ const (
 	numberWidth = 20
 	formatV1    = 1
 	dirMode     = 0o700
+	fileMode    = 0o600
 	decimalBase = 10
 	numberBits  = 64
 )
