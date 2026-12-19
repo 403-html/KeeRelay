@@ -120,6 +120,24 @@ func patch(dst, src *gkp.Entry, keys []string) {
 	}
 }
 
+// coversDiff reports whether keys hold every field where local and
+// remote differ.
+func coversDiff(sides [3]map[string]string, keys []string) bool {
+	patched := map[string]bool{}
+	for _, key := range keys {
+		patched[key] = true
+	}
+	for _, key := range fieldKeys(sides) {
+		localValue, inLocal := sides[iLocal][key]
+		remoteValue, inRemote := sides[iRemote][key]
+		differs := localValue != remoteValue || inLocal != inRemote
+		if differs && !patched[key] {
+			return false
+		}
+	}
+	return true
+}
+
 // splitKey returns the prefix and the name of a field key. A property
 // key has no prefix.
 func splitKey(key string) (prefix, name string) {

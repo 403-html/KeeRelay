@@ -150,7 +150,7 @@ func (builder *builder) entry(id uuid) (gkp.Entry, error) {
 		if err := builder.patchFromRemote(&entry, id, decision.fromRemote); err != nil {
 			return entry, err
 		}
-		current = ""
+		current = builder.patchedKey(id, decision)
 	}
 	hist, err := builder.history(id, decision, current)
 	if err != nil {
@@ -160,6 +160,16 @@ func (builder *builder) entry(id uuid) (gkp.Entry, error) {
 		entry.Histories = []gkp.History{{Entries: hist}}
 	}
 	return entry, nil
+}
+
+// patchedKey returns the version key of the remote entry if the patched
+// entry has the same fields. Then the remote version is not history.
+func (builder *builder) patchedKey(id uuid, decision decision) string {
+	if !coversDiff(builder.merger.items[id].fields, decision.fromRemote) {
+		return ""
+	}
+	remote := builder.merger.trees[iRemote]
+	return remote.versionKey(remote.entries[id].entry)
 }
 
 // patchFromRemote copies the fields in keys from the remote entry to e.

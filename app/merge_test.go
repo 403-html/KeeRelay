@@ -114,8 +114,12 @@ func TestExplicitResolution(t *testing.T) {
 	env.edit(env.travel, modifyPass("YouTube", "t1"))
 	env.edit(env.home, modifyPass("YouTube", "h1"))
 	rep, db := env.merge(merge.Options{Resolutions: map[string]merge.Choice{id: merge.ChoiceRemote}})
-	if got := find(db, "YouTube").GetPassword(); got != "t1" {
+	youtube := find(db, "YouTube")
+	if got := youtube.GetPassword(); got != "t1" {
 		t.Fatalf("password %q, want t1", got)
+	}
+	if !inHistory(youtube, "h1") || inHistory(youtube, "t1") {
+		t.Fatal("history must have the local version and not the current version")
 	}
 	if rep.Summary.Unresolved != 0 || rep.Conflicts[0].Resolution != "remote" {
 		t.Fatalf("conflict not resolved: %+v", rep.Conflicts)
