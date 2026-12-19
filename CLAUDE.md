@@ -77,6 +77,8 @@ replies.
     100% of them.
   - A mutant that no test can kill is a sign of code that is too
     complex. Simplify the code. Do not exclude the mutant.
+  - A mutant that times out fails the run. Make each loop end by its
+    structure, not only by a condition inside it.
 - Hooks block forbidden text before it is written:
   - `.githooks/commit-msg` checks each commit message. Run `make hooks`
     once after you clone.

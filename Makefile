@@ -44,7 +44,7 @@ $(GREMLINS):
 mutation: $(GREMLINS)
 	$(GREMLINS) unleash --cross-package --coverpkg ./core/merge --workers 3 \
 		--timeout-min 120s --threshold-efficacy $(MUTATION_THRESHOLD) \
-		--threshold-mcover $(MUTATION_THRESHOLD) ./core/merge
+		--threshold-mcover $(MUTATION_THRESHOLD) --fail-on timed-out ./core/merge
 
 # Use the git hooks in .githooks. Run this once after you clone.
 hooks:

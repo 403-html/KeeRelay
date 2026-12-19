@@ -199,8 +199,10 @@ func (merger *merger) keepParents() {
 	}
 }
 
+// keepGroup keeps a group and its deleted parents. The root ends the
+// walk, so the walk always ends.
 func (merger *merger) keepGroup(id uuid) {
-	for {
+	for root := merger.trees[iLocal].root; id != root; {
 		decision, ok := merger.groups[id]
 		if !ok || decision.keep {
 			return
