@@ -84,5 +84,6 @@ func (service Service) checkOutputs(paths Paths, inputs []string) error {
 	if err := service.Vaults.CheckOutput(paths.Out, inputs...); err != nil {
 		return err
 	}
-	return service.Reports.CheckOutput(paths.Report, inputs...)
+	// The report must not replace the merged database.
+	return service.Reports.CheckOutput(paths.Report, append(inputs, paths.Out)...)
 }

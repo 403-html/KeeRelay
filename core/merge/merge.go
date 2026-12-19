@@ -202,7 +202,7 @@ func (merger *merger) keepGroup(id uuid) {
 		item := merger.gitems[id]
 		decision.keep, decision.content = true, firstSide(item)
 		decision.changes = nil
-		decision.conflict = item.conflict(DeleteNonEmpty, "",
+		decision.conflict = item.conflict(DeleteNonEmpty, merger.useChoice(id),
 			"kept group, it has kept children")
 		merger.groups[id] = decision
 		if id == merger.trees[iLocal].root {
@@ -210,6 +210,16 @@ func (merger *merger) keepGroup(id uuid) {
 		}
 		id = decision.parent
 	}
+}
+
+// useChoice returns the choice for id and marks it as used. A choice
+// cannot change the outcome of a conflict that the merge must keep.
+func (merger *merger) useChoice(id uuid) Choice {
+	choice := merger.choices[id]
+	if choice != "" {
+		merger.used[id] = true
+	}
+	return choice
 }
 
 func firstSide(item item) int {
@@ -227,12 +237,15 @@ func (merger *merger) breakCycles() {
 		for merger.inCycle(id) {
 			decision := merger.groups[id]
 			item := merger.gitems[id]
-			decision.parent = item.parent[firstSide(item)]
-			if decision.parent == merger.groups[id].parent {
+			decision.parent = item.parent[iBase]
+			if !item.has[iBase] || decision.parent == merger.groups[id].parent {
 				decision.parent = merger.trees[iLocal].root
 			}
-			decision.conflict = item.conflict(MoveMove, "", "move undone, it made a cycle")
+			decision.conflict = item.conflict(MoveMove, merger.useChoice(id),
+				"move undone, it made a cycle")
 			merger.groups[id] = decision
+			// The new parent can be a deleted group. Keep it.
+			merger.keepGroup(decision.parent)
 		}
 	}
 }

@@ -32,7 +32,7 @@ test:
 
 # The patched gokeepasslib copy has its own module and tests.
 test-vendor:
-	cd third_party/gokeepasslib && go test -count=1 ./...
+	cd third_party/gokeepasslib && go test -race -count=1 ./...
 
 # Use the git hooks in .githooks. Run this once after you clone.
 hooks:

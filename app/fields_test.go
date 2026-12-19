@@ -83,7 +83,7 @@ func TestAttachmentAndFieldAutoMerge(t *testing.T) {
 	if len(rep.Conflicts) != 0 {
 		t.Fatalf("conflicts %+v", rep.Conflicts)
 	}
-	if !github.Times.LastModificationTime.Time.Equal(baseTime.Add(2 * time.Minute)) {
-		t.Fatal("modification time is not the newest")
+	if !github.Times.LastModificationTime.Time.After(baseTime.Add(2 * time.Minute)) {
+		t.Fatal("modification time is not newer than both sides")
 	}
 }
