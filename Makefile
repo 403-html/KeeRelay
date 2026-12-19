@@ -3,8 +3,11 @@
 GOLANGCI_VERSION := v2.16.0
 BIN := $(CURDIR)/bin
 GOLANGCI := $(BIN)/golangci-lint
+GREMLINS_VERSION := v0.9.2
+GREMLINS := $(BIN)/gremlins
+MUTATION_THRESHOLD := 80
 
-.PHONY: check vet tidy lint conventions test test-vendor commits branch hooks build
+.PHONY: check vet tidy lint conventions test test-vendor mutation commits branch hooks build
 
 check: vet tidy lint conventions test test-vendor
 
@@ -33,6 +36,14 @@ test:
 # The patched gokeepasslib copy has its own module and tests.
 test-vendor:
 	cd third_party/gokeepasslib && go test -race -count=1 ./...
+
+$(GREMLINS):
+	GOBIN=$(BIN) go install github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION)
+
+# Mutation tests for the merge rules. They are slow, so check does not run them.
+mutation: $(GREMLINS)
+	$(GREMLINS) unleash --cross-package --coverpkg ./core/merge --workers 3 \
+		--timeout-min 120s --threshold-efficacy $(MUTATION_THRESHOLD) ./core/merge
 
 # Use the git hooks in .githooks. Run this once after you clone.
 hooks:

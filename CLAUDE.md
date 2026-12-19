@@ -70,6 +70,9 @@ replies.
     complexity limits.
   - `tools/conventions`: comment size, name length and license headers.
   - `go test -race` for the project and for `third_party/gokeepasslib`.
+- `make mutation` runs mutation tests on `core/merge` with `gremlins`.
+  It is slow, so `make check` does not run it. Run it when you change
+  the merge rules.
 - Hooks block forbidden text before it is written:
   - `.githooks/commit-msg` checks each commit message. Run `make hooks`
     once after you clone.

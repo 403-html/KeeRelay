@@ -42,11 +42,11 @@ func titled(title string) gkp.Entry {
 	return entry
 }
 
-// cycleBase returns root{L{A}, B{entry}}.
-func cycleBase() *gkp.Database {
+// cycleBase returns root{L{A}, B{entry}} with the given UUID bytes.
+func cycleBase(alphaID, bravoID byte) *gkp.Database {
 	base := gkp.NewDatabase(gkp.WithDatabaseKDBXVersion40())
 	root := &base.Content.Root.Groups[0]
-	lima, alpha, bravo := newGroup("L", uuidLima), newGroup("A", uuidAlpha), newGroup("B", uuidBravo)
+	lima, alpha, bravo := newGroup("L", uuidLima), newGroup("A", alphaID), newGroup("B", bravoID)
 	bravo.Entries = []gkp.Entry{titled("secret")}
 	lima.Groups = []gkp.Group{alpha}
 	root.Entries = nil
@@ -54,10 +54,10 @@ func cycleBase() *gkp.Database {
 	return base
 }
 
-// TestCycleKeepsSubtree checks that a broken cycle never drops entries.
-// Local moves B into A. Remote moves A into B and deletes L.
-func TestCycleKeepsSubtree(t *testing.T) {
-	base := cycleBase()
+// cycleSides returns the two sides of a cycle. Local moves B into A.
+// Remote moves A into B and deletes L.
+func cycleSides(t *testing.T, base *gkp.Database) (*gkp.Database, *gkp.Database) {
+	t.Helper()
 	local, remote := copyDB(t, base), copyDB(t, base)
 	localRoot := &local.Content.Root.Groups[0]
 	bravo := localRoot.Groups[1]
@@ -67,13 +67,54 @@ func TestCycleKeepsSubtree(t *testing.T) {
 	alpha := remoteRoot.Groups[0].Groups[0]
 	remoteRoot.Groups = []gkp.Group{remoteRoot.Groups[1]}
 	remoteRoot.Groups[0].Groups = []gkp.Group{alpha}
+	return local, remote
+}
+
+// TestCycleKeepsSubtree checks that a broken cycle never drops entries,
+// for both orders of the group UUIDs.
+func TestCycleKeepsSubtree(t *testing.T) {
+	for _, order := range [][2]byte{{uuidAlpha, uuidBravo}, {uuidBravo, uuidAlpha}} {
+		base := cycleBase(order[0], order[1])
+		local, remote := cycleSides(t, base)
+		res, err := merge.Merge(base, local, remote, merge.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := &res.Database.Content.Root.Groups[0]
+		if count := countEntries(root); count != 1 {
+			t.Fatalf("order %x: merged database has %d entries, want 1", order, count)
+		}
+		if len(res.Plan.Conflicts) == 0 {
+			t.Fatalf("order %x: no conflict for the cycle", order)
+		}
+	}
+}
+
+// TestCycleUndoUsesBaseParent checks that an undone move goes back to
+// the base parent, also when the other side deleted that parent.
+func TestCycleUndoUsesBaseParent(t *testing.T) {
+	base := cycleBase(uuidAlpha, uuidBravo)
+	local, remote := cycleSides(t, base)
 	res, err := merge.Merge(base, local, remote, merge.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count := countEntries(&res.Database.Content.Root.Groups[0]); count != 1 {
-		t.Fatalf("merged database has %d entries, want 1", count)
+	lima := findGroup(&res.Database.Content.Root.Groups[0], "L")
+	if lima == nil || len(lima.Groups) != 1 || lima.Groups[0].Name != "A" {
+		t.Fatal("group A is not back in its base parent L")
 	}
+}
+
+func findGroup(group *gkp.Group, name string) *gkp.Group {
+	for i := range group.Groups {
+		if group.Groups[i].Name == name {
+			return &group.Groups[i]
+		}
+		if found := findGroup(&group.Groups[i], name); found != nil {
+			return found
+		}
+	}
+	return nil
 }
 
 // TestPatchedEntryGetsMergeTime checks the time of a field-merged entry.
