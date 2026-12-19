@@ -1,0 +1,67 @@
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  default: standard
+  enable:
+    - gocyclo
+    - gocognit
+    - funlen
+    - nestif
+    - misspell
+    - revive
+    - mnd
+    - depguard
+  settings:
+    gocyclo:
+      min-complexity: 10
+    gocognit:
+      min-complexity: 15
+    funlen:
+      lines: 60
+      statements: 40
+    nestif:
+      min-complexity: 4
+    depguard:
+      rules:
+        core:
+          files: ["**/core/**"]
+          deny:
+            - pkg: github.com/403-html/keerelay/app
+              desc: the core does not know the use cases
+            - pkg: github.com/403-html/keerelay/adapter
+              desc: the core does not know the adapters
+            - pkg: os
+              desc: the core does no I/O, use a port in app
+            - pkg: io
+              desc: the core does no I/O, use a port in app
+            - pkg: net
+              desc: the core does no I/O, use a port in app
+        app:
+          files: ["**/app/**", "!$test"]
+          deny:
+            - pkg: github.com/403-html/keerelay/adapter
+              desc: the app reaches adapters only through ports
+            - pkg: os
+              desc: the app does no I/O, use a port
+        adapter:
+          files: ["**/adapter/**"]
+          deny:
+            - pkg: github.com/403-html/keerelay/app
+              desc: adapters implement ports, they do not call use cases
+  exclusions:
+    paths:
+      - third_party
+
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    paths:
+      - third_party
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
