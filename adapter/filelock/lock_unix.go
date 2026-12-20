@@ -3,7 +3,7 @@
 
 //go:build linux || darwin || freebsd
 
-package fsstore
+package filelock
 
 import (
 	"os"

@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Tymoteusz Stępień <t.stepien@fireside.sh>
+
+package kdbxfile
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"io"
+
+	"github.com/403-html/keerelay/core/replica"
+)
+
+// Layout of a KDBX file. The numbers are from the KDBX specification.
+const (
+	signatureOne = 0x9AA2D903
+	signatureTwo = 0xB54BFB67
+	version3     = 3
+	version4     = 4
+	hmacSize     = sha256.Size
+)
+
+// preamble is the start of each KDBX file.
+type preamble struct {
+	SignatureOne, SignatureTwo uint32
+	Minor, Major               uint16
+}
+
+// Check finds a file that is not a KDBX file, has an unknown version or
+// is truncated. It needs no password, so it cannot find all damage.
+func Check(data []byte) error {
+	reader := bytes.NewReader(data)
+	var start preamble
+	if err := read(reader, &start); err != nil {
+		return err
+	}
+	if start.SignatureOne != signatureOne || start.SignatureTwo != signatureTwo {
+		return corrupt("it is not a KDBX file")
+	}
+	switch start.Major {
+	case version3:
+		return check3(reader)
+	case version4:
+		return check4(reader, data)
+	}
+	return corrupt(fmt.Sprintf("KDBX version %d is not supported", start.Major))
+}
+
+// check3 checks that encrypted blocks follow the header.
+func check3(reader *bytes.Reader) error {
+	if err := skipHeader[uint16](reader); err != nil {
+		return err
+	}
+	if size := reader.Len(); size == 0 || size%aes.BlockSize != 0 {
+		return corrupt("the encrypted data is truncated")
+	}
+	return nil
+}
+
+// check4 checks the header digest and the chain of encrypted blocks.
+func check4(reader *bytes.Reader, data []byte) error {
+	if err := skipHeader[uint32](reader); err != nil {
+		return err
+	}
+	want := sha256.Sum256(data[:len(data)-reader.Len()])
+	var digest [sha256.Size]byte
+	if err := read(reader, &digest); err != nil {
+		return err
+	}
+	if digest != want {
+		return corrupt("the header digest does not match")
+	}
+	if err := skip(reader, hmacSize); err != nil {
+		return err
+	}
+	// Each block takes bytes from the reader, so the loop ends.
+	for reader.Len() > 0 {
+		size, err := skipBlock(reader)
+		if err != nil || size == 0 {
+			return err
+		}
+	}
+	return corrupt("the last block is missing")
+}
+
+func skipBlock(reader *bytes.Reader) (uint32, error) {
+	if err := skip(reader, hmacSize); err != nil {
+		return 0, err
+	}
+	var size uint32
+	if err := read(reader, &size); err != nil {
+		return 0, err
+	}
+	return size, skip(reader, int64(size))
+}
+
+// skipHeader skips the header fields. Size is the type of a field size.
+func skipHeader[Size uint16 | uint32](reader *bytes.Reader) error {
+	for reader.Len() > 0 {
+		field, err := reader.ReadByte()
+		if err != nil {
+			return corrupt(err.Error())
+		}
+		var size Size
+		if err := read(reader, &size); err != nil {
+			return err
+		}
+		if err := skip(reader, int64(size)); err != nil {
+			return err
+		}
+		if field == 0 {
+			return nil
+		}
+	}
+	return corrupt("the header is truncated")
+}
+
+func read(reader io.Reader, value any) error {
+	if err := binary.Read(reader, binary.LittleEndian, value); err != nil {
+		return corrupt("the file is truncated")
+	}
+	return nil
+}
+
+func skip(reader *bytes.Reader, size int64) error {
+	if size > int64(reader.Len()) {
+		return corrupt("the file is truncated")
+	}
+	_, err := reader.Seek(size, io.SeekCurrent)
+	return err
+}
+
+func corrupt(reason string) error {
+	return fmt.Errorf("%w: %s", replica.ErrCorrupt, reason)
+}

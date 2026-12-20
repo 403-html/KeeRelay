@@ -42,6 +42,12 @@ func CheckOutput(out string, inputs ...string) error {
 // Write writes a file with write, then renames it to path.
 // On error, the old file at path stays as it was.
 func Write(path string, write func(io.Writer) error) error {
+	return WriteChecked(path, write, func(*os.File) error { return nil })
+}
+
+// WriteChecked is Write with a check directly before the rename. If the
+// check fails, the old file stays. The check gets the temporary file.
+func WriteChecked(path string, write func(io.Writer) error, check func(*os.File) error) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -55,6 +61,10 @@ func Write(path string, write func(io.Writer) error) error {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := check(tmp); err != nil {
 		_ = tmp.Close()
 		return err
 	}

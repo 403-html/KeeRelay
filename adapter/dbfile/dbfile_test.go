@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Tymoteusz Stępień <t.stepien@fireside.sh>
+
+package dbfile
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/vault"
+)
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newFile(t *testing.T) (Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "vault.kdbx")
+	must(t, os.WriteFile(path, []byte("old"), 0o640))
+	return Store{Backups: filepath.Join(dir, "backups")}, path
+}
+
+func TestReplaceKeepsABackup(t *testing.T) {
+	store, path := newFile(t)
+	must(t, store.Replace(path, vault.Sum([]byte("old")), []byte("new")))
+	data, err := store.Read(path)
+	must(t, err)
+	if string(data) != "new" {
+		t.Fatalf("data %q", data)
+	}
+	backups, err := filepath.Glob(filepath.Join(store.Backups, "*.kdbx"))
+	must(t, err)
+	if len(backups) != 1 {
+		t.Fatalf("backups %v, want one", backups)
+	}
+	saved, err := os.ReadFile(backups[0])
+	must(t, err)
+	if string(saved) != "old" {
+		t.Fatalf("backup %q", saved)
+	}
+	info, err := os.Stat(path)
+	must(t, err)
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 {
+		t.Fatalf("mode %v, want the old mode", info.Mode())
+	}
+}
+
+func TestReplaceRefusesAChangedFile(t *testing.T) {
+	store, path := newFile(t)
+	err := store.Replace(path, vault.Sum([]byte("other")), []byte("new"))
+	if !errors.Is(err, replica.ErrLocalChanged) {
+		t.Fatalf("error %v", err)
+	}
+	// The clock runs after the first check, so this is a late change.
+	store.Now = func() time.Time {
+		must(t, os.WriteFile(path, []byte("late"), 0o600))
+		return time.Now()
+	}
+	err = store.Replace(path, vault.Sum([]byte("old")), []byte("new"))
+	if !errors.Is(err, replica.ErrLocalChanged) {
+		t.Fatalf("error %v for a late change", err)
+	}
+	if data, _ := store.Read(path); string(data) != "late" {
+		t.Fatalf("data %q, the late change is lost", data)
+	}
+	if files, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".*")); len(files) != 0 {
+		t.Fatalf("temporary files %v", files)
+	}
+	must(t, os.Remove(path))
+	if err := store.Replace(path, "", nil); !errors.Is(err, replica.ErrLocalChanged) {
+		t.Fatalf("error %v for a deleted file", err)
+	}
+}
+
+func TestReplaceKeepsALink(t *testing.T) {
+	store, path := newFile(t)
+	link := filepath.Join(t.TempDir(), "link.kdbx")
+	if err := os.Symlink(path, link); err != nil {
+		t.Skip("no symbolic links:", err)
+	}
+	must(t, store.Replace(link, vault.Sum([]byte("old")), []byte("new")))
+	info, err := os.Lstat(link)
+	must(t, err)
+	if data, _ := os.ReadFile(path); string(data) != "new" || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("the link is gone or the file is old")
+	}
+}
+
+func TestNoBackupNoReplace(t *testing.T) {
+	store, path := newFile(t)
+	store.Backups = filepath.Join(path, "backups")
+	if err := store.Replace(path, vault.Sum([]byte("old")), []byte("new")); err == nil {
+		t.Fatal("Replace() without a backup did not fail")
+	}
+	if data, _ := store.Read(path); string(data) != "old" {
+		t.Fatal("Replace() without a backup replaced the file")
+	}
+}
+
+func TestPrune(t *testing.T) {
+	store, path := newFile(t)
+	start, calls := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), 0
+	store.Now = func() time.Time { calls++; return start.Add(time.Duration(calls) * time.Second) }
+	old := "old"
+	for i := range maxBackups + 2 {
+		next := fmt.Sprint(i)
+		must(t, store.Replace(path, vault.Sum([]byte(old)), []byte(next)))
+		old = next
+	}
+	names, err := filepath.Glob(filepath.Join(store.Backups, "*"))
+	must(t, err)
+	if len(names) != maxBackups {
+		t.Fatalf("%d backups, want %d", len(names), maxBackups)
+	}
+	if data, _ := os.ReadFile(names[0]); string(data) != "1" {
+		t.Fatalf("the first backup is %q, want the third oldest", data)
+	}
+}
+
+func TestCreate(t *testing.T) {
+	store, path := newFile(t)
+	if err := store.Create(path, []byte("new")); !errors.Is(err, replica.ErrExists) {
+		t.Fatalf("error %v for a used path", err)
+	}
+	must(t, os.Remove(path))
+	if _, err := store.Read(path); !errors.Is(err, replica.ErrMissing) {
+		t.Fatalf("error %v for a missing file", err)
+	}
+	must(t, store.Create(path, []byte("new")))
+	if data, _ := store.Read(path); string(data) != "new" {
+		t.Fatalf("data %q", data)
+	}
+}

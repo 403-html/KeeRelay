@@ -3,7 +3,7 @@
 
 //go:build !linux && !darwin && !freebsd && !windows
 
-package fsstore
+package filelock
 
 import "os"
 

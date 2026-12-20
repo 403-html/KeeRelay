@@ -3,7 +3,7 @@
 
 //go:build windows
 
-package fsstore
+package filelock
 
 import (
 	"os"
