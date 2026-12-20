@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 
 	gkp "github.com/tobischo/gokeepasslib/v3"
 
+	"github.com/403-html/keerelay/adapter/filelock"
 	"github.com/403-html/keerelay/adapter/kdbxfile"
 )
 
@@ -42,8 +44,9 @@ func TestAdminTokenForANewServer(t *testing.T) {
 	home.env[envAdminToken], home.answer = adminToken, "typed"
 	asked := len(home.prompts)
 	home.config("server: https://other.test\ndatabase: ../vault.kdbx\n")
-	home.want(home.run(exitError, "init"), envAdminToken+" is not used", "unauthorized")
-	if len(home.prompts) != asked+1 || !strings.Contains(home.prompts[asked], "https://other.test") {
+	home.want(home.run(exitError, "init"), "unauthorized")
+	if len(home.prompts) != asked+1 || !strings.Contains(home.prompts[asked], envAdminToken+" is not used") ||
+		!strings.Contains(home.prompts[asked], "https://other.test") {
 		t.Fatalf("questions %v", home.prompts)
 	}
 }
@@ -124,5 +127,53 @@ func TestKeyFileOnly(t *testing.T) {
 	}
 	if _, err := program.ask(context.Background(), "missing.key")("x", 0); err == nil {
 		t.Fatal("a missing key file is good")
+	}
+}
+
+// TestQuestionsWithoutTheLock checks that the daemon and the tray client
+// can work while a command waits for the user.
+func TestQuestionsWithoutTheLock(t *testing.T) {
+	var logs bytes.Buffer
+	home, travel := newMachines(t, &logs)
+	travel.edit("travel-pass")
+	travel.run(exitOK, "sync")
+	home.edit("home-pass")
+	for _, command := range []string{"sync", "conflicts"} {
+		var output bytes.Buffer
+		program := home.program(&output)
+		answers := []string{"wrong", master}
+		program.secret = func(_ context.Context, text string) (string, error) {
+			lock, err := filelock.Lock(home.env[envDir])
+			if err != nil {
+				t.Fatalf("%s: %q waits with the lock: %v", command, text, err)
+			}
+			defer func() { _ = lock.Close() }()
+			if len(answers) == 0 {
+				t.Fatalf("%s: one more question: %s", command, text)
+			}
+			answer := answers[0]
+			answers = answers[1:]
+			if strings.Contains(text, "is wrong") != (answer == master) {
+				t.Errorf("%s: question %q", command, text)
+			}
+			return answer, nil
+		}
+		if code := program.run(context.Background(), []string{command}); code != exitConflicts || len(answers) != 0 {
+			t.Errorf("%s: exit status %d, unused answers %q: %s", command, code, answers, output.String())
+		}
+	}
+}
+
+// TestStoppedQuestion ends a command that waits for a pipe.
+func TestStoppedQuestion(t *testing.T) {
+	input, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := newPrompt(input, io.Discard).secret(ctx, "password"); !errors.Is(err, context.Canceled) {
+		t.Errorf("error %v", err)
 	}
 }

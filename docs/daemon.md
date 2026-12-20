@@ -159,7 +159,8 @@ also has that revision until its cleanup.
 All commands of the sync client also work while the daemon runs. Only one
 process at a time changes the sync state. A command waits up to 30 seconds
 for a sync of the daemon. After the command, the daemon looks at the new
-state.
+state. While a command asks for a password or a token, the daemon and the
+tray client can work.
 
 ## Local connection
 

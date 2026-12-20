@@ -160,13 +160,12 @@ func (program *program) token(ctx context.Context, server string) (string, error
 	if err != nil && !errors.Is(err, replica.ErrNotConfigured) {
 		return "", err
 	}
-	token := program.getenv(envAdminToken)
+	token, text := program.getenv(envAdminToken), "Admin token or device token for "+server
 	if token != "" && err == nil && device.Server != server {
-		program.warnf("the server address changed, so %s is not used", envAdminToken)
-		token = ""
+		token, text = "", "The server address changed, so "+envAdminToken+" is not used. "+text
 	}
 	if token == "" {
-		if token, err = program.secret(ctx, "Admin token or device token for "+server); err != nil {
+		if token, err = program.secret(ctx, text); err != nil {
 			return "", err
 		}
 	}
