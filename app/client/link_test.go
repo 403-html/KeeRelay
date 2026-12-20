@@ -182,6 +182,7 @@ func (dev *device) resolveRemote() {
 	for _, key := range conflict.Open() {
 		choices[key] = merge.ChoiceRemote
 	}
+	_, _ = dev.service.Conflicts()
 	_, _ = dev.service.Resolve(choices)
 	_, _ = dev.service.Sync(context.Background(), client.Options{})
 }

@@ -20,6 +20,7 @@ import (
 
 	"github.com/403-html/keerelay/adapter/atomicfile"
 	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/status"
 	"github.com/403-html/keerelay/core/vault"
 )
 
@@ -28,13 +29,14 @@ const (
 	configFile  = "config.yaml"
 	deviceFile  = "device.json"
 	stateFile   = "state.json"
+	reportFile  = "daemon.json"
 	snapshotDir = "snapshots"
 	snapshotExt = ".kdbx"
 	dirMode     = 0o700
 	othersWrite = 0o022
 )
 
-// Store implements the client.States and client.Devices ports.
+// Store implements the client.States, client.Devices and daemon.Records ports.
 type Store struct {
 	Dir string
 }
@@ -51,6 +53,14 @@ func (store Store) CheckDir() error {
 		return fmt.Errorf("other users can write to %s, run chmod 700 on it", store.Dir)
 	}
 	return nil
+}
+
+// MakeDir makes the directory if it is missing, and checks it.
+func (store Store) MakeDir() error {
+	if err := os.MkdirAll(store.Dir, dirMode); err != nil {
+		return err
+	}
+	return store.CheckDir()
 }
 
 // LoadConfig returns the settings of the user. Without a file, they are
@@ -105,6 +115,19 @@ func (store Store) SaveDevice(device replica.Device) error {
 // DeleteDevice removes the registration.
 func (store Store) DeleteDevice() error {
 	return os.Remove(filepath.Join(store.Dir, deviceFile))
+}
+
+// LoadReport returns the last report of the daemon. Without a report, it
+// is empty.
+func (store Store) LoadReport() (status.Report, error) {
+	var report status.Report
+	err := store.read(reportFile, &report, nil)
+	return report, err
+}
+
+// SaveReport writes the report of the daemon.
+func (store Store) SaveReport(report status.Report) error {
+	return store.write(reportFile, report)
 }
 
 // Load returns the sync state, or replica.ErrNotLinked.

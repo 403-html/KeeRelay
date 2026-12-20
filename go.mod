@@ -3,6 +3,7 @@ module github.com/403-html/keerelay
 go 1.26.0
 
 require (
+	github.com/fsnotify/fsnotify v1.10.1
 	github.com/tobischo/gokeepasslib/v3 v3.7.1
 	github.com/zalando/go-keyring v0.2.9
 	go.yaml.in/yaml/v3 v3.0.6

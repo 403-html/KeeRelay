@@ -32,8 +32,13 @@ type Files interface {
 	// path is in use.
 	Create(path string, data []byte) error
 	// Replace makes a backup and replaces the file. It returns
-	// replica.ErrLocalChanged if the digest of the old file is not oldSHA.
-	Replace(path, oldSHA string, data []byte) error
+	// replica.ErrLocalChanged if the digest of the old file is different.
+	Replace(replacement replica.Replacement) error
+	// Keep makes a backup of a received version that another program
+	// replaced.
+	Keep(data []byte) error
+	// Idle returns replica.ErrBusy if a password manager has the file open.
+	Idle(path string) error
 }
 
 // States is the port for the sync state and the encrypted snapshots.
@@ -52,6 +57,11 @@ type Databases interface {
 	// Check finds damage without a password. It returns
 	// replica.ErrCorrupt.
 	Check(data []byte) error
+	// CheckCost returns replica.ErrCost if a file needs much more work to
+	// open than the local database.
+	CheckCost(data, local []byte) error
+	// Unlocked reports if Open has a password without a question.
+	Unlocked() bool
 	// Open decrypts a database. It asks for a password if necessary.
 	Open(label string, data []byte) (*gkp.Database, error)
 	Encode(db *gkp.Database) ([]byte, error)
@@ -74,4 +84,5 @@ type Service struct {
 	States    States
 	Databases Databases
 	Pause     Pause
+	Now       func() time.Time
 }

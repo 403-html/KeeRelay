@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -80,6 +81,8 @@ type machine struct {
 	env    map[string]string
 	// creds open the database if it has a key file.
 	creds *gkp.DBCredentials
+	// lockTries is for a machine with a daemon.
+	lockTries int
 }
 
 func newHandler(t *testing.T, logs *bytes.Buffer) http.Handler {
@@ -109,8 +112,17 @@ func newMachine(t *testing.T, handler http.Handler) *machine {
 func (machine *machine) run(code int, args ...string) string {
 	machine.t.Helper()
 	var output bytes.Buffer
-	program := &program{
-		out: &output, errs: &output, tokens: machine.tokens, pause: pause,
+	got := machine.program(&output).run(context.Background(), args)
+	machine.output.Write(output.Bytes())
+	if got != code {
+		machine.t.Fatalf("%v: exit status %d, want %d: %s", args, got, code, output.String())
+	}
+	return output.String()
+}
+
+func (machine *machine) program(output io.Writer) *program {
+	return &program{
+		out: output, errs: output, tokens: machine.tokens, pause: pause, lockTries: machine.lockTries,
 		getenv: func(key string) string { return machine.env[key] },
 		secret: func(_ context.Context, text string) (string, error) {
 			machine.prompts = append(machine.prompts, text)
@@ -122,13 +134,9 @@ func (machine *machine) run(code int, args ...string) string {
 		transport: func([]byte) (http.RoundTripper, error) {
 			return handlerTransport{machine.handler}, nil
 		},
+		daemonTimes: times{tick: 20 * time.Millisecond, settle: 50 * time.Millisecond, recheck: 50 * time.Millisecond},
+		manage:      func(context.Context, string, ...string) error { return nil },
 	}
-	got := program.run(context.Background(), args)
-	machine.output.Write(output.Bytes())
-	if got != code {
-		machine.t.Fatalf("%v: exit status %d, want %d: %s", args, got, code, output.String())
-	}
-	return output.String()
 }
 
 func (machine *machine) want(output string, parts ...string) {
@@ -360,7 +368,7 @@ func TestOneCommandAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = lock.Close() }()
-	machine.want(machine.run(exitError, "status"), "another keerelay command")
+	machine.want(machine.run(exitError, "sync"), "another keerelay command")
 }
 
 // TestPasswordFromEnvironment checks that a wrong variable does not

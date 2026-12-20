@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/403-html/keerelay/adapter/dbfile"
 	"github.com/403-html/keerelay/adapter/httpclient"
@@ -174,18 +175,23 @@ func (program *program) account() client.Account {
 }
 
 func (program *program) connect(config replica.Config, token string) (*httpclient.Client, error) {
-	var caPEM []byte
-	if config.CAFile != "" {
-		var err error
-		if caPEM, err = os.ReadFile(config.CAFile); err != nil {
-			return nil, err
-		}
+	caPEM, err := readCA(config)
+	if err != nil {
+		return nil, err
 	}
 	transport, err := program.transport(caPEM)
 	if err != nil {
 		return nil, err
 	}
 	return httpclient.New(config.Server, token, transport)
+}
+
+// readCA returns the private CA, or nothing without one.
+func readCA(config replica.Config) ([]byte, error) {
+	if config.CAFile == "" {
+		return nil, nil
+	}
+	return os.ReadFile(config.CAFile)
 }
 
 // service returns the sync use cases for the server in the config.
@@ -216,6 +222,7 @@ func (program *program) offline(ctx context.Context, config replica.Config) clie
 		States:    program.store,
 		Databases: &kdbxfile.Unlocker{Ask: program.ask(ctx, config.KeyFile, config.OldKeyFile)},
 		Pause:     program.pause,
+		Now:       time.Now,
 	}
 }
 

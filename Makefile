@@ -50,7 +50,7 @@ $(GREMLINS):
 
 # Packages with the merge rules, the sync rules and the sync use cases.
 MUTATION_PKGS := ./core/merge ./core/vault ./core/retention ./core/replica \
-	./app/relay ./app/client
+	./core/status ./app/relay ./app/client ./app/daemon
 
 # Mutation tests. They are slow, so check does not run them.
 mutation: $(GREMLINS)

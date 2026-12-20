@@ -72,8 +72,8 @@ replies.
   - `tools/conventions`: comment size, name length and license headers.
   - `go test -race` for the project and for `third_party/gokeepasslib`.
 - `make mutation` runs mutation tests with `gremlins` on `core/merge`,
-  `core/vault`, `core/retention`, `core/replica`, `app/relay` and
-  `app/client`. It is slow, so
+  `core/vault`, `core/retention`, `core/replica`, `core/status`,
+  `app/relay`, `app/client` and `app/daemon`. It is slow, so
   `make check` does not run it. Run it when you change these packages.
   - The tests of each package must kill 100% of the mutants and reach
     100% of them.

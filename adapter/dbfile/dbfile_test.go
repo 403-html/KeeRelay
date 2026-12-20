@@ -34,7 +34,7 @@ func newFile(t *testing.T) (Store, string) {
 
 func TestReplaceKeepsABackup(t *testing.T) {
 	store, path := newFile(t)
-	must(t, store.Replace(path, vault.Sum([]byte("old")), []byte("new")))
+	must(t, store.Replace(replica.Replacement{Path: path, OldSHA: vault.Sum([]byte("old")), Data: []byte("new")}))
 	data, err := store.Read(path)
 	must(t, err)
 	if string(data) != "new" {
@@ -59,7 +59,7 @@ func TestReplaceKeepsABackup(t *testing.T) {
 
 func TestReplaceRefusesAChangedFile(t *testing.T) {
 	store, path := newFile(t)
-	err := store.Replace(path, vault.Sum([]byte("other")), []byte("new"))
+	err := store.Replace(replica.Replacement{Path: path, OldSHA: vault.Sum([]byte("other")), Data: []byte("new")})
 	if !errors.Is(err, replica.ErrLocalChanged) {
 		t.Fatalf("error %v", err)
 	}
@@ -68,7 +68,7 @@ func TestReplaceRefusesAChangedFile(t *testing.T) {
 		must(t, os.WriteFile(path, []byte("late"), 0o600))
 		return time.Now()
 	}
-	err = store.Replace(path, vault.Sum([]byte("old")), []byte("new"))
+	err = store.Replace(replica.Replacement{Path: path, OldSHA: vault.Sum([]byte("old")), Data: []byte("new")})
 	if !errors.Is(err, replica.ErrLocalChanged) {
 		t.Fatalf("error %v for a late change", err)
 	}
@@ -79,7 +79,7 @@ func TestReplaceRefusesAChangedFile(t *testing.T) {
 		t.Fatalf("temporary files %v", files)
 	}
 	must(t, os.Remove(path))
-	if err := store.Replace(path, "", nil); !errors.Is(err, replica.ErrLocalChanged) {
+	if err := store.Replace(replica.Replacement{Path: path, OldSHA: "", Data: nil}); !errors.Is(err, replica.ErrLocalChanged) {
 		t.Fatalf("error %v for a deleted file", err)
 	}
 }
@@ -90,7 +90,7 @@ func TestReplaceKeepsALink(t *testing.T) {
 	if err := os.Symlink(path, link); err != nil {
 		t.Skip("no symbolic links:", err)
 	}
-	must(t, store.Replace(link, vault.Sum([]byte("old")), []byte("new")))
+	must(t, store.Replace(replica.Replacement{Path: link, OldSHA: vault.Sum([]byte("old")), Data: []byte("new")}))
 	info, err := os.Lstat(link)
 	must(t, err)
 	if data, _ := os.ReadFile(path); string(data) != "new" || info.Mode()&os.ModeSymlink == 0 {
@@ -101,7 +101,7 @@ func TestReplaceKeepsALink(t *testing.T) {
 func TestNoBackupNoReplace(t *testing.T) {
 	store, path := newFile(t)
 	store.Backups = filepath.Join(path, "backups")
-	if err := store.Replace(path, vault.Sum([]byte("old")), []byte("new")); err == nil {
+	if err := store.Replace(replica.Replacement{Path: path, OldSHA: vault.Sum([]byte("old")), Data: []byte("new")}); err == nil {
 		t.Fatal("Replace() without a backup did not fail")
 	}
 	if data, _ := store.Read(path); string(data) != "old" {
@@ -116,7 +116,7 @@ func TestPrune(t *testing.T) {
 	old := "old"
 	for i := range maxBackups + 2 {
 		next := fmt.Sprint(i)
-		must(t, store.Replace(path, vault.Sum([]byte(old)), []byte(next)))
+		must(t, store.Replace(replica.Replacement{Path: path, OldSHA: vault.Sum([]byte(old)), Data: []byte(next)}))
 		old = next
 	}
 	names, err := filepath.Glob(filepath.Join(store.Backups, "*"))
@@ -149,10 +149,10 @@ func TestExpired(t *testing.T) {
 		names = append(names, start.AddDate(0, 0, maxDays).Add(2*time.Hour+time.Duration(second)*time.Second).Format(timeFormat))
 	}
 	want = append(want, names[0])
-	if got := expired(names); !slices.Equal(got, want) {
+	if got := expired(names, maxBackups); !slices.Equal(got, want) {
 		t.Fatalf("expired %v, want %v", got, want)
 	}
-	if got := expired(names[:maxBackups]); len(got) != 0 {
+	if got := expired(names[:maxBackups], maxBackups); len(got) != 0 {
 		t.Fatalf("expired %v of the last backups", got)
 	}
 }
@@ -169,5 +169,123 @@ func TestCreate(t *testing.T) {
 	must(t, store.Create(path, []byte("new")))
 	if data, _ := store.Read(path); string(data) != "new" {
 		t.Fatalf("data %q", data)
+	}
+}
+
+func TestIdle(t *testing.T) {
+	store, path := newFile(t)
+	link := filepath.Join(t.TempDir(), "link.kdbx")
+	must(t, os.Symlink(path, link))
+	must(t, store.Idle(link))
+	for _, lock := range append(LockFiles(path), LockFiles(link)...) {
+		must(t, os.WriteFile(lock, nil, 0o600))
+		if err := store.Idle(link); !errors.Is(err, replica.ErrBusy) {
+			t.Errorf("error %v with the lock file %s", err, lock)
+		}
+		must(t, os.Remove(lock))
+	}
+}
+
+func TestStamp(t *testing.T) {
+	store, path := newFile(t)
+	before := store.Stamp(path)
+	if before == "" || store.Stamp(path) != before {
+		t.Fatalf("stamp %q is not stable", before)
+	}
+	must(t, os.Chtimes(path, time.Time{}, time.Unix(1, 0)))
+	if store.Stamp(path) == before {
+		t.Error("the stamp did not change")
+	}
+	if got := store.Stamp(path + ".missing"); got != "" {
+		t.Errorf("stamp %q of a missing file", got)
+	}
+}
+
+// TestReceivedBackups checks that many downloads keep the other backups.
+func TestReceivedBackups(t *testing.T) {
+	store, path := newFile(t)
+	start, calls := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), 0
+	store.Now = func() time.Time { calls++; return start.Add(time.Duration(calls) * time.Second) }
+	old := "old"
+	for i := range maxReceived + 10 {
+		next := fmt.Sprint(i)
+		// The first two versions are from the user.
+		must(t, store.Replace(replica.Replacement{
+			Path: path, OldSHA: vault.Sum([]byte(old)), Data: []byte(next), Received: i > 1,
+		}))
+		old = next
+	}
+	names, err := filepath.Glob(filepath.Join(store.Backups, "*"))
+	must(t, err)
+	if len(names) != maxReceived+3 {
+		t.Fatalf("%d backups, want %d", len(names), maxReceived+3)
+	}
+	for i, want := range []string{"old", "0"} {
+		if data, _ := os.ReadFile(names[i]); string(data) != want {
+			t.Errorf("backup %d is %q, want %q", i, data, want)
+		}
+	}
+}
+
+// TestLateLockFile opens the database after the sync began.
+func TestLateLockFile(t *testing.T) {
+	store, path := newFile(t)
+	store.Now = func() time.Time {
+		must(t, os.WriteFile(LockFiles(path)[0], nil, 0o600))
+		return time.Now()
+	}
+	replacement := replica.Replacement{Path: path, OldSHA: vault.Sum([]byte("old")), Data: []byte("new"), WhenIdle: true}
+	if err := store.Replace(replacement); !errors.Is(err, replica.ErrBusy) {
+		t.Fatalf("error %v", err)
+	}
+	if data, _ := store.Read(path); string(data) != "old" {
+		t.Fatal("the sync replaced an open database")
+	}
+	replacement.WhenIdle = false
+	must(t, store.Replace(replacement))
+}
+
+// TestFailedReplacement checks that new tries do not fill the backups.
+func TestFailedReplacement(t *testing.T) {
+	store, path := newFile(t)
+	replacement := replica.Replacement{Path: path, OldSHA: vault.Sum([]byte("old")), Data: []byte("new")}
+	backups := func() int {
+		names, err := filepath.Glob(filepath.Join(store.Backups, "*"))
+		must(t, err)
+		return len(names)
+	}
+	// Another program changes the file during the backup.
+	store.Now = func() time.Time {
+		must(t, os.WriteFile(path, []byte("late"), 0o600))
+		return time.Now()
+	}
+	for range 3 {
+		must(t, os.WriteFile(path, []byte("old"), 0o600))
+		_ = store.Replace(replacement)
+	}
+	if got := backups(); got != 1 {
+		t.Errorf("%d backups of the same data", got)
+	}
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		return
+	}
+	must(t, os.RemoveAll(store.Backups))
+	must(t, os.WriteFile(path, []byte("old"), 0o600))
+	must(t, os.Chmod(filepath.Dir(path), 0o500))
+	err := store.Replace(replacement)
+	must(t, os.Chmod(filepath.Dir(path), 0o700))
+	if err == nil || backups() != 0 {
+		t.Errorf("error %v and %d backups in a read-only directory", err, backups())
+	}
+}
+
+func TestKeep(t *testing.T) {
+	store, _ := newFile(t)
+	must(t, store.Keep([]byte("one")))
+	must(t, store.Keep([]byte("one")))
+	names, err := filepath.Glob(filepath.Join(store.Backups, "*"+receivedExt))
+	must(t, err)
+	if len(names) != 1 {
+		t.Errorf("backups %v, want one", names)
 	}
 }

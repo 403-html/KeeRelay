@@ -32,6 +32,10 @@ type Options struct {
 	AcceptRevision uint64
 	// AcceptKey accepts a master key that another device changed.
 	AcceptKey bool
+	// Background is for a sync that the user did not start. It has more
+	// checks, see guard.go. If the server is not available or the file
+	// changes, it ends, because the caller has its own schedule.
+	Background bool
 }
 
 // Result is the outcome of a sync. It has no database content.
@@ -72,7 +76,7 @@ func (service Service) Sync(ctx context.Context, opts Options) (Result, error) {
 		if err == nil {
 			continue
 		}
-		if !retryable(err) {
+		if !opts.retryable(err) {
 			break
 		}
 		if err := service.Pause(ctx, delay); err != nil {
@@ -85,6 +89,20 @@ func (service Service) Sync(ctx context.Context, opts Options) (Result, error) {
 		last = vault.ErrStale
 	}
 	return run.result, last
+}
+
+// InSync reports if the local database is the last synced revision, and
+// if the number is that revision. The number 0 is not compared.
+func (service Service) InSync(number uint64) bool {
+	state, err := service.States.Load()
+	if err != nil || state.Server != service.Server || state.Database != service.Database {
+		return false
+	}
+	if number != 0 && number != state.Base.Revision {
+		return false
+	}
+	data, err := service.Files.Read(service.Database)
+	return err == nil && vault.Sum(data) == state.Base.SHA256
 }
 
 // checkPath accepts a new path only for the same database. Otherwise the
@@ -124,21 +142,17 @@ func (service Service) checkSame(state replica.State, data []byte) error {
 	if err := service.Databases.Check(data); err != nil {
 		return err
 	}
-	moved, err := service.Databases.Open("database at the new path", data)
-	if err != nil {
-		return err
-	}
-	base, err := service.Databases.Open("database of the last sync", old)
-	if err != nil {
-		return err
-	}
-	if !merge.Related(moved, base) {
+	err = service.checkRelated("database at the new path", data, "database of the last sync", old)
+	if errors.Is(err, replica.ErrUnrelated) {
 		return replica.ErrOtherFile
 	}
-	return nil
+	return err
 }
 
-func retryable(err error) bool {
+func (opts Options) retryable(err error) bool {
+	if opts.Background && !errors.Is(err, vault.ErrStale) {
+		return false
+	}
 	return slices.ContainsFunc([]error{
 		vault.ErrStale, replica.ErrUnavailable, replica.ErrLocalChanged,
 	}, func(target error) bool { return errors.Is(err, target) })
@@ -175,6 +189,9 @@ func (run *syncRun) step(ctx context.Context) (bool, error) {
 	}
 	run.dropOldConflict(src)
 	if err := run.checkOldData(operation, src.latest); err != nil {
+		return false, err
+	}
+	if err := run.checkIdle(operation); err != nil {
 		return false, err
 	}
 	switch operation {
@@ -221,7 +238,7 @@ func (run *syncRun) recover(ctx context.Context, src sources) error {
 // checkOldData stops before the sync goes back to data that the device had
 // before. A server can do that after a restore or in an attack.
 func (run *syncRun) checkOldData(operation replica.Operation, latest vault.Revision) error {
-	if operation != replica.Download && operation != replica.Merge || !run.state.HasSeen(latest.SHA256) {
+	if operation != replica.Download && operation != replica.Merge || !run.state.IsOld(latest.SHA256) {
 		return nil
 	}
 	if run.opts.AcceptRevision != latest.Number {
@@ -230,6 +247,14 @@ func (run *syncRun) checkOldData(operation replica.Operation, latest vault.Revis
 	}
 	run.state = run.state.Forget(latest.SHA256)
 	return nil
+}
+
+// checkIdle stops before a download if the local file must not change now.
+func (run *syncRun) checkIdle(operation replica.Operation) error {
+	if !run.opts.Background || operation != replica.Download && operation != replica.Merge {
+		return nil
+	}
+	return run.service.Files.Idle(run.state.Database)
 }
 
 func (run *syncRun) dropOldConflict(src sources) {
@@ -245,13 +270,19 @@ func (run *syncRun) upload(ctx context.Context, src sources) (bool, error) {
 	if err := run.service.Databases.Check(src.data); err != nil {
 		return false, err
 	}
+	if err := run.guardUpload(ctx, src); err != nil {
+		return false, err
+	}
 	if run.opts.DryRun {
 		return run.did(replica.Upload), nil
 	}
 	if err := run.service.States.SaveSnapshot(src.data); err != nil {
 		return false, err
 	}
-	run.state.Uploading = src.sum
+	if err := run.keepReceived(); err != nil {
+		return false, err
+	}
+	run.state = run.state.Send(src.sum)
 	if err := run.save(); err != nil {
 		return false, err
 	}
@@ -281,12 +312,15 @@ func (run *syncRun) download(ctx context.Context, src sources) (bool, error) {
 	if run.opts.DryRun {
 		return run.did(replica.Download), nil
 	}
+	if err := run.limitDownload(); err != nil {
+		return false, err
+	}
 	remote := replica.SyncedOf(src.latest)
-	data, err := run.fetchLatest(ctx, remote)
+	data, err := run.fetchLatest(ctx, src)
 	if err != nil {
 		return false, err
 	}
-	if err := run.service.Files.Replace(run.state.Database, src.sum, data); err != nil {
+	if err := run.replaceWithRemote(src, remote, data); err != nil {
 		return false, err
 	}
 	if err := run.advance(remote, data); err != nil {
@@ -297,10 +331,13 @@ func (run *syncRun) download(ctx context.Context, src sources) (bool, error) {
 
 // fetchLatest downloads the latest revision. If the server deleted the
 // revision after it listed it, then there is a newer revision.
-func (run *syncRun) fetchLatest(ctx context.Context, rev replica.Synced) ([]byte, error) {
-	data, err := run.service.fetch(ctx, rev)
+func (run *syncRun) fetchLatest(ctx context.Context, src sources) ([]byte, error) {
+	data, err := run.service.fetch(ctx, replica.SyncedOf(src.latest))
 	if errors.Is(err, vault.ErrNotFound) {
 		return nil, vault.ErrStale
+	}
+	if err == nil && run.opts.Background && run.service.Databases.Unlocked() {
+		err = run.service.Databases.CheckCost(data, src.data)
 	}
 	return data, err
 }
@@ -333,6 +370,9 @@ func (run *syncRun) save() error {
 // finish tells the server the merge base. A failure here does not undo
 // the sync. The next sync tells the server again.
 func (run *syncRun) finish(ctx context.Context) (Result, error) {
+	if err := run.allow(); err != nil {
+		return run.result, err
+	}
 	run.result.Base = run.state.Base
 	run.result.Conflict = run.state.Conflict
 	base := run.state.Base.Revision

@@ -1,7 +1,8 @@
 # The sync client
 
 `keerelay` syncs one local `.kdbx` database with a KeeRelay server. It
-runs on Linux, Windows and macOS.
+runs on Linux, Windows and macOS. For an automatic sync, use the
+[daemon](daemon.md).
 
 ## Set up a device
 
@@ -100,6 +101,9 @@ The client stores the conflict, also for the next start.
    keerelay resolve -all local
    ```
 
+   `resolve` accepts a choice only after `conflicts` showed you the current
+   conflicts. If they changed in the meantime, run `conflicts` again.
+
 3. Run `keerelay sync`. It merges with your choices and uploads the result.
 
 The rejected version goes into the history of the entry. If you select
@@ -117,13 +121,17 @@ conflict needs no choice, and the client reports it.
 
 - The client makes a backup before each replacement. It keeps the last 10
   backups in the `backups` directory. It also keeps the first backup of
-  each day, for the last 30 days with a backup.
+  each day, for the last 30 days with a backup. The name of a downloaded
+  version ends with `-received`. These versions have their own limit of the
+  last 50, so they do not push out the versions that you made.
+- If a replacement fails, the next try does not make the same backup again.
 - It writes a temporary file, syncs it and renames it.
 - It reads the local file again directly before the rename. If another
   program changed the file, the client keeps the file and starts again.
   A very short time between this check and the rename remains.
-- It never uploads a file that is not a complete KDBX 3 or 4 file. It
-  never replaces the local file with such a revision.
+- It never uploads a file that is not a complete KDBX 4 file. It never
+  replaces the local file with such a revision. For KDBX 3, it finds only
+  some truncated files without the password.
 - A missing local file is an error, not a deletion. To get the file back,
   run `keerelay init`. It restores the file from the last sync and then
   syncs it.
@@ -143,9 +151,11 @@ other damage.
 A server cannot read the database, but it can send a wrong file. The
 client has these protections:
 
-- It remembers the digests of the last 1000 synced revisions. If one of
+- It remembers the digests of the last 10000 synced revisions. If one of
   them comes back as a new revision, the client stops. After a planned
   restore on the server, run `keerelay sync -accept-revision <number>`.
+- It also remembers uploads that the server said had failed. If one of them
+  comes back after a newer upload, the client stops.
 - It accepts a new master key from the server in a merge only with
   `keerelay sync -accept-key`.
 - It checks the header of a KDBX 3 file with the digest in the encrypted
@@ -199,7 +209,7 @@ Set the same key on both devices, and sync again.
 | --- | --- |
 | Device token | The credential store: Secret Service, macOS Keychain or Windows Credential Manager. |
 | Admin token | Not stored. `init` asks for it or reads `KEERELAY_ADMIN_TOKEN`. |
-| Master password | Not stored. The client asks for it or reads `KEERELAY_PASSWORD`. |
+| Master password | Not stored. The client asks for it or reads `KEERELAY_PASSWORD`. The daemon keeps it in memory after `unlock`. |
 
 - A token is never a flag or an argument.
 - If the standard input is not a terminal, the client reads one line for
@@ -218,12 +228,14 @@ directory. Use one directory for each linked vault.
 
 ```
 keerelay/
-  .lock          held by the running command
+  .lock          held by the running command or sync
   config.yaml    the settings, you can edit this file
   device.json    the server address and the device ID
   state.json     the path, digests, conflict UUIDs and choices
   snapshots/     the encrypted common ancestor and conflict revision
   backups/       the replaced databases, encrypted
+  daemon.json    the last status of the daemon
+  daemon/        the lock and the socket of the daemon
 ```
 
 Only the user can read these files. If other users can write to the
@@ -238,6 +250,7 @@ directory, the client stops.
 | `status` | Show the settings and the conflicts, without the server. |
 | `conflicts` | Show both versions of each conflict. |
 | `resolve <id>=local` | Select a version for a conflict. |
+| `daemon`, `pause`, `resume`, `unlock`, `lock` | Control the automatic sync. See [daemon.md](daemon.md). |
 | `reset` | Delete the token and the sync state. The database, the backups and `config.yaml` stay. |
 
 After a `reset`, ask the admin to revoke the device on the server.

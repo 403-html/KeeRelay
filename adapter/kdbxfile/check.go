@@ -34,7 +34,10 @@ type preamble struct {
 // Check finds a file that is not a KDBX file, has an unknown version, is
 // truncated or has a very slow key derivation. It needs no password, so
 // it cannot find all damage.
-func Check(data []byte) error {
+func Check(data []byte) error { return inspect(data, &cost{}) }
+
+// inspect is Check. It also adds up the work of the key derivation.
+func inspect(data []byte, total *cost) error {
 	reader := bytes.NewReader(data)
 	var start preamble
 	if err := read(reader, &start); err != nil {
@@ -45,17 +48,17 @@ func Check(data []byte) error {
 	}
 	switch start.Major {
 	case version3:
-		return check3(reader, data)
+		return check3(reader, data, total)
 	case version4:
-		return check4(reader, data)
+		return check4(reader, data, total)
 	}
 	return corrupt(fmt.Sprintf("KDBX version %d is not supported", start.Major))
 }
 
 // check3 checks that encrypted data follows the header. ChaCha20 is a
 // stream cipher, so only its data can have any size.
-func check3(reader *bytes.Reader, data []byte) error {
-	if err := checkHeader[uint16](reader); err != nil {
+func check3(reader *bytes.Reader, data []byte, total *cost) error {
+	if err := checkHeader[uint16](reader, total); err != nil {
 		return err
 	}
 	stream := bytes.Contains(data[:len(data)-reader.Len()], gkp.CipherChaCha20)
@@ -66,8 +69,8 @@ func check3(reader *bytes.Reader, data []byte) error {
 }
 
 // check4 checks the header digest and the chain of encrypted blocks.
-func check4(reader *bytes.Reader, data []byte) error {
-	if err := checkHeader[uint32](reader); err != nil {
+func check4(reader *bytes.Reader, data []byte, total *cost) error {
+	if err := checkHeader[uint32](reader, total); err != nil {
 		return err
 	}
 	want := sha256.Sum256(data[:len(data)-reader.Len()])
@@ -103,7 +106,7 @@ func skipBlock(reader *bytes.Reader) (uint32, error) {
 }
 
 // checkHeader reads the header fields. Size is the type of a field size.
-func checkHeader[Size uint16 | uint32](reader *bytes.Reader) error {
+func checkHeader[Size uint16 | uint32](reader *bytes.Reader, total *cost) error {
 	for reader.Len() > 0 {
 		var field uint8
 		var size Size
@@ -117,7 +120,7 @@ func checkHeader[Size uint16 | uint32](reader *bytes.Reader) error {
 		if err != nil {
 			return err
 		}
-		if err := checkField(field, value); err != nil || field == 0 {
+		if err := checkField(field, value, total); err != nil || field == 0 {
 			return err
 		}
 	}

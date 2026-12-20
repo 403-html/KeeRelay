@@ -6,6 +6,7 @@ package replica
 import (
 	"cmp"
 	"slices"
+	"time"
 
 	"github.com/403-html/keerelay/core/merge"
 	"github.com/403-html/keerelay/core/vault"
@@ -14,8 +15,9 @@ import (
 // StateVersion is the version of the state format.
 const StateVersion = 1
 
-// maxSeen is the most digests in State.Seen.
-const maxSeen = 1000
+// maxSeen is the most digests in State.Seen. A hostile server must not
+// push out old digests in a short time.
+const maxSeen = 10000
 
 // State is the sync state of the linked database. It has digests, UUIDs
 // and choices only. The snapshots are encrypted KDBX files.
@@ -33,11 +35,22 @@ type State struct {
 	// Seen has the digests of the last common ancestors. A server that
 	// sends one of them again goes back to old data.
 	Seen []string `json:"seen,omitempty"`
+	// Sent has the digests of uploads without a recorded result. After the
+	// next common ancestor, they are in Abandoned.
+	Sent      []string `json:"sent,omitempty"`
+	Abandoned []string `json:"abandoned,omitempty"`
 	// Uploading is the digest of an upload without a recorded result.
 	Uploading string `json:"uploading,omitempty"`
 	// Merging is a merge that possibly did not replace the local file yet.
 	Merging  *Merging  `json:"merging,omitempty"`
 	Conflict *Conflict `json:"conflict,omitempty"`
+	// Received is the digest of the last data that replaced the local file
+	// without a merge.
+	Received string `json:"received,omitempty"`
+	// Replaced has the times of the last unchecked downloads.
+	Replaced []time.Time `json:"replaced,omitempty"`
+	// Stopped means that there were too many unchecked downloads.
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // Merging records a merge before it replaces the local database.
@@ -62,15 +75,26 @@ func (state State) Snapshots() map[string]bool {
 // Advance returns the state with a new common ancestor. All records of
 // older operations end here.
 func (state State) Advance(base Synced) State {
+	state.Abandoned = append(slices.Clone(state.Abandoned), state.Sent...)
+	state.Abandoned = state.Abandoned[max(0, len(state.Abandoned)-maxSeen):]
+	state.Sent = nil
 	// An older client did not record its common ancestor in Seen.
 	for _, sha := range []string{state.Base.SHA256, base.SHA256} {
 		if sha != "" {
-			state.Seen = append(state.Forget(sha).Seen, sha)
+			state = state.Forget(sha)
+			state.Seen = append(state.Seen, sha)
 		}
 	}
 	state.Seen = state.Seen[max(0, len(state.Seen)-maxSeen):]
 	state.Base = base
 	state.Uploading, state.Merging, state.Conflict = "", nil, nil
+	return state
+}
+
+// Send records an upload before it starts.
+func (state State) Send(sha string) State {
+	state.Uploading = sha
+	state.Sent = append(without(state.Sent, sha), sha)
 	return state
 }
 
@@ -80,17 +104,27 @@ func (state State) Last() string {
 	return cmp.Or(state.Base.SHA256, state.Uploading)
 }
 
-// Forget returns the state without a digest in Seen. The user uses it to
-// accept a restored revision.
+// Forget returns the state without a digest of old data. The user uses it
+// to accept a restored revision.
 func (state State) Forget(sha string) State {
-	var seen []string
-	for _, old := range state.Seen {
+	state.Seen, state.Abandoned = without(state.Seen, sha), without(state.Abandoned, sha)
+	return state
+}
+
+func without(list []string, sha string) []string {
+	var rest []string
+	for _, old := range list {
 		if old != sha {
-			seen = append(seen, old)
+			rest = append(rest, old)
 		}
 	}
-	state.Seen = seen
-	return state
+	return rest
+}
+
+// IsOld reports if a new revision with this data goes back to data that
+// the device had before. The server possibly hid that it got an upload.
+func (state State) IsOld(sha string) bool {
+	return state.HasSeen(sha) || slices.Contains(state.Abandoned, sha)
 }
 
 // HasSeen reports if the data was a common ancestor before.
@@ -129,6 +163,8 @@ type Conflict struct {
 	Remote      Synced                  `json:"remote"`
 	Items       []merge.Conflict        `json:"items"`
 	Choices     map[string]merge.Choice `json:"choices"`
+	// Shown is true after the user saw both versions of all items.
+	Shown bool `json:"shown,omitempty"`
 }
 
 // Matches reports if the conflict is about these two databases.

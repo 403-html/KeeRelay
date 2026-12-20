@@ -134,6 +134,10 @@ func TestResolveErrors(t *testing.T) {
 	_, err := home.service.Resolve(nil)
 	wantErr(t, err, replica.ErrNoConflict)
 	home.sync()
+	_, err = home.service.Resolve(nil)
+	wantErr(t, err, replica.ErrNotShown)
+	_, err = home.service.Conflicts()
+	must(t, err)
 	_, err = home.service.Resolve(map[string]merge.Choice{"00": merge.ChoiceLocal})
 	wantErr(t, err, replica.ErrNoConflict)
 	_, err = home.service.Resolve(map[string]merge.Choice{home.state().Conflict.Open()[0]: "both"})
@@ -214,9 +218,9 @@ type crash struct {
 	after bool
 }
 
-func (crash crash) Replace(path, oldSHA string, data []byte) error {
+func (crash crash) Replace(replacement replica.Replacement) error {
 	if crash.after {
-		if err := crash.Store.Replace(path, oldSHA, data); err != nil {
+		if err := crash.Store.Replace(replacement); err != nil {
 			return err
 		}
 	}
