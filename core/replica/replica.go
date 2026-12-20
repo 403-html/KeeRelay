@@ -34,6 +34,9 @@ var (
 	ErrKeys         = errors.New("both sides changed the master key in different ways")
 	ErrNoConflict   = errors.New("there is no such conflict")
 	ErrOutdated     = errors.New("the databases changed after the conflict, run sync again")
+	ErrBusy         = errors.New("another program uses the local database")
+	ErrLocked       = errors.New("the merge needs the master password, run unlock")
+	ErrSyncing      = errors.New("another keerelay command is running")
 )
 
 // Config has the settings that the user edits. It has no token.
