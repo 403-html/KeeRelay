@@ -160,11 +160,12 @@ func choiceText(conflict replica.Conflict, key string) string {
 	return "no choice"
 }
 
-func (program *program) status(_ context.Context, flags *flag.FlagSet, args []string) error {
+func (program *program) status(ctx context.Context, flags *flag.FlagSet, args []string) error {
 	if _, err := parse(flags, args, 0); err != nil {
 		return err
 	}
 	program.printf("Config:   %s\n", program.store.ConfigPath())
+	program.showDaemon(ctx)
 	config, err := program.config()
 	if err != nil {
 		return err

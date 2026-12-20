@@ -19,11 +19,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/403-html/keerelay/adapter/autostart"
 	"github.com/403-html/keerelay/adapter/devicestore"
 	"github.com/403-html/keerelay/adapter/filelock"
 	"github.com/403-html/keerelay/adapter/httpclient"
+	"github.com/403-html/keerelay/adapter/ipc"
 	"github.com/403-html/keerelay/adapter/tokenstore"
 	"github.com/403-html/keerelay/app/client"
+	"github.com/403-html/keerelay/core/replica"
 )
 
 // Exit codes of keerelay.
@@ -31,6 +34,12 @@ const (
 	exitOK        = 0
 	exitError     = 1
 	exitConflicts = 2
+)
+
+// A command waits 30 seconds for a sync of the daemon.
+const (
+	lockTries = 120
+	lockDelay = 250 * time.Millisecond
 )
 
 // Environment variables of keerelay.
@@ -49,6 +58,13 @@ const usage = `Usage: keerelay <command> [flags] [arguments]
   resolve <id>=<side>   Select the local or the remote version
   reset                 Disconnect this device, but keep the database
 
+  daemon                Run the automatic sync in the foreground
+  daemon install        Start the daemon now and at each login
+  daemon uninstall      Stop the daemon and do not start it at login
+  daemon stop           Stop the running daemon
+  pause, resume         Stop or start the automatic sync
+  unlock, lock          Give the daemon the master password, or remove it
+
 The settings are in config.yaml. "keerelay status" shows its path.
 Run "keerelay <command> -h" for the flags of a command.
 `
@@ -66,14 +82,31 @@ type program struct {
 	tokens    client.Tokens
 	pause     client.Pause
 	store     devicestore.Store
+	// lockTries is how often a command waits for another command.
+	lockTries int
+	// daemonTimes are the times of the daemon.
+	daemonTimes times
+	// manage runs a program of the service manager.
+	manage func(ctx context.Context, name string, args ...string) error
 }
 
-// command runs one command with its flags and arguments.
-type command func(program *program, ctx context.Context, flags *flag.FlagSet, args []string) error
+// action runs one command with its flags and arguments.
+type action func(program *program, ctx context.Context, flags *flag.FlagSet, args []string) error
+
+type command struct {
+	run action
+	// shared commands run at the same time as other commands. They do
+	// not change the sync state.
+	shared bool
+}
 
 var commands = map[string]command{
-	"init": (*program).init, "sync": (*program).sync, "status": (*program).status,
-	"conflicts": (*program).conflicts, "resolve": (*program).resolve, "reset": (*program).reset,
+	"init": {run: (*program).init}, "sync": {run: (*program).sync},
+	"conflicts": {run: (*program).conflicts}, "resolve": {run: (*program).resolve},
+	"reset":  {run: (*program).reset},
+	"status": {run: (*program).status, shared: true}, "daemon": {run: (*program).daemon, shared: true},
+	"pause": {run: (*program).pauseSync, shared: true}, "resume": {run: (*program).resumeSync, shared: true},
+	"unlock": {run: (*program).unlock, shared: true}, "lock": {run: (*program).lock, shared: true},
 }
 
 func main() {
@@ -85,7 +118,8 @@ func main() {
 	program := &program{
 		out: os.Stdout, errs: os.Stderr, getenv: os.Getenv,
 		secret: newPrompt(os.Stdin, os.Stderr).secret, transport: transport,
-		tokens: tokenstore.Store{}, pause: pause,
+		tokens: tokenstore.Store{}, pause: pause, lockTries: lockTries,
+		daemonTimes: defaultTimes, manage: autostart.Execute,
 	}
 	code := program.run(ctx, os.Args[1:])
 	stop()
@@ -135,28 +169,62 @@ func (program *program) code(err error) int {
 	return exitError
 }
 
-// start locks the configuration directory and runs the command. Two
-// commands at the same time could overwrite the state of each other.
+// start runs the command. Two commands that change the state cannot run
+// at the same time, so these need the lock of the directory.
 func (program *program) start(ctx context.Context, selected command, args []string) error {
 	dir, err := program.configDir()
 	if err != nil {
 		return err
 	}
-	lock, err := filelock.Lock(dir)
-	if errors.Is(err, filelock.ErrLocked) {
-		return errors.New("another keerelay command is running")
+	program.store = devicestore.Store{Dir: dir}
+	flags := flag.NewFlagSet("keerelay "+args[0], flag.ContinueOnError)
+	flags.SetOutput(program.errs)
+	if selected.shared {
+		if err := program.store.MakeDir(); err != nil {
+			return err
+		}
+		return selected.run(program, ctx, flags, args[1:])
 	}
+	unlock, err := program.waitLock(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Close() }()
-	program.store = devicestore.Store{Dir: dir}
-	if err := program.store.CheckDir(); err != nil {
-		return err
+	// The daemon looks at the new state. It is possibly not running.
+	defer func() { _, _ = program.call(ctx, ipc.Request{Command: ipc.Sync}) }()
+	defer unlock()
+	return selected.run(program, ctx, flags, args[1:])
+}
+
+// waitLock takes the lock of the directory. It waits if necessary.
+func (program *program) waitLock(ctx context.Context) (func(), error) {
+	unlock, err := program.takeLock()
+	for range program.lockTries {
+		if !errors.Is(err, replica.ErrSyncing) {
+			break
+		}
+		if err := program.pause(ctx, lockDelay); err != nil {
+			return nil, err
+		}
+		unlock, err = program.takeLock()
 	}
-	flags := flag.NewFlagSet("keerelay "+args[0], flag.ContinueOnError)
-	flags.SetOutput(program.errs)
-	return selected(program, ctx, flags, args[1:])
+	return unlock, err
+}
+
+// takeLock returns replica.ErrSyncing if another process has the lock.
+func (program *program) takeLock() (func(), error) {
+	lock, err := filelock.Lock(program.store.Dir)
+	if errors.Is(err, filelock.ErrLocked) {
+		return nil, replica.ErrSyncing
+	}
+	if err != nil {
+		return nil, err
+	}
+	unlock := func() { _ = lock.Close() }
+	if err := program.store.CheckDir(); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
 }
 
 func (program *program) configDir() (string, error) {
