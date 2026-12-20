@@ -42,16 +42,20 @@ path.
 server: https://keerelay.example:8443
 database: ~/vault.kdbx
 key_file: ~/vault.keyx   # optional
+old_key_file: old.keyx   # optional, after a change of the key file
 ca_file: ca.pem          # optional, for a private CA
 ```
 
 - A relative path starts at the directory of `config.yaml`.
 - An unknown key is an error.
 - If you move the database, change `database`. If the old file still
-  exists and the new file is different, the client stops.
+  exists and the new file is different, the client stops. If the old file
+  is gone and the new file is different, the client asks for the master
+  password. It makes sure that both files are the same database.
 - If you change `server`, run `keerelay init`. The client never sends the
   token to the new address. It asks for a token and checks that the server
-  has the same vault.
+  has the same vault. It does not use `KEERELAY_ADMIN_TOKEN` for a changed
+  address.
 - `init` with a flag or a path writes the file again, without comments.
 
 The client always validates the TLS certificate. No setting turns this
@@ -112,7 +116,8 @@ conflict needs no choice, and the client reports it.
 ## Protection of the local file
 
 - The client makes a backup before each replacement. It keeps the last 10
-  backups in the `backups` directory.
+  backups in the `backups` directory. It also keeps the first backup of
+  each day, for the last 30 days with a backup.
 - It writes a temporary file, syncs it and renames it.
 - It reads the local file again directly before the rename. If another
   program changed the file, the client keeps the file and starts again.
@@ -120,11 +125,39 @@ conflict needs no choice, and the client reports it.
 - It never uploads a file that is not a complete KDBX 3 or 4 file. It
   never replaces the local file with such a revision.
 - A missing local file is an error, not a deletion. To get the file back,
-  run `keerelay init`.
+  run `keerelay init`. It restores the file from the last sync and then
+  syncs it.
 - If the server has an older vault than the last sync, the client stops.
+- If the server sends old data as a new revision, the client stops. See
+  [Hostile server](#hostile-server).
+- A database has a maximum of 256 MiB.
 
 The check without a password finds a wrong format, a changed KDBX 4
-header and a truncated file. Only a decryption finds all other damage.
+header, a truncated file and extreme settings of the key derivation. The
+limits are 2 GiB of memory, 64 threads, 2^30 AES rounds, and 64 GiB for
+the memory multiplied by the iterations. Only a decryption finds all
+other damage.
+
+## Hostile server
+
+A server cannot read the database, but it can send a wrong file. The
+client has these protections:
+
+- It remembers the digests of the last 1000 synced revisions. If one of
+  them comes back as a new revision, the client stops. After a planned
+  restore on the server, run `keerelay sync -accept-revision <number>`.
+- It accepts a new master key from the server in a merge only with
+  `keerelay sync -accept-key`.
+- It checks the header of a KDBX 3 file with the digest in the encrypted
+  data. KDBX 4 has a stronger protection. Use KDBX 4 if you can.
+
+These risks remain:
+
+- A download has no password check. A hostile server can replace the local
+  file with an unrelated file or with an old file that this device did not
+  have. Before the replacement, the client makes a backup.
+- If the database does not open after a sync, do not type an old password.
+  Restore a file from `backups` and examine the server.
 
 ## Common ancestor and recovery
 
@@ -149,7 +182,15 @@ retention of the server then keeps this revision.
 
 If one device changes the master password or the key file, the merged
 database uses the new key. The client asks for each password that it
-needs. If both devices change the key in different ways, the client stops.
+needs. If the new key comes from the server, run `keerelay sync
+-accept-key`. Use this flag only if you changed the key on another device.
+
+If you change the key file, set `key_file` to the new file and
+`old_key_file` to the old file. The client tries the password with each
+file and without a file. After all devices are in sync, remove
+`old_key_file`.
+
+If both devices change the key in different ways, the client stops.
 Set the same key on both devices, and sync again.
 
 ## Secrets
@@ -182,10 +223,11 @@ keerelay/
   device.json    the server address and the device ID
   state.json     the path, digests, conflict UUIDs and choices
   snapshots/     the encrypted common ancestor and conflict revision
-  backups/       the last 10 replaced databases, encrypted
+  backups/       the replaced databases, encrypted
 ```
 
-Only the user can read these files.
+Only the user can read these files. If other users can write to the
+directory, the client stops.
 
 ## Commands
 
