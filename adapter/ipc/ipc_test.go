@@ -129,3 +129,21 @@ func TestBadRequests(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestClientIsGone stops a command while the daemon works on it.
+func TestClientIsGone(t *testing.T) {
+	started, ended := make(chan struct{}), make(chan struct{})
+	dir := serve(t, func(ctx context.Context, _ Request) (status.Report, error) {
+		close(started)
+		<-ctx.Done()
+		close(ended)
+		return status.Report{}, ctx.Err()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { <-started; cancel() }()
+	if _, err := Call(ctx, dir, Request{Command: Unlock}); err == nil {
+		t.Error("a stopped call did not fail")
+	}
+	<-ended
+}

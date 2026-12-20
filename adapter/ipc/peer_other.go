@@ -7,6 +7,6 @@ package ipc
 
 import "net"
 
-// checkPeer does nothing here. The directory of the socket is in the
-// profile of the user, and other users cannot open it.
+// checkPeer does nothing here. The default directory is in the profile of
+// the user. docs/daemon.md has a warning for other directories.
 func checkPeer(net.Conn) error { return nil }

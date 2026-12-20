@@ -140,6 +140,15 @@ func answer(ctx context.Context, conn net.Conn, handler Handler) {
 		_ = send(conn, response)
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, unlockTime-sendTime)
+	defer cancel()
+	// The client sends nothing more, so this read ends when it is gone. A
+	// password must not stay after the user stopped the command.
+	_ = conn.SetDeadline(time.Now().Add(unlockTime))
+	go func() {
+		_, _ = conn.Read(make([]byte, 1))
+		cancel()
+	}()
 	report, err := handler(ctx, request)
 	response.Report = report
 	if err != nil {

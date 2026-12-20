@@ -116,3 +116,15 @@ func TestWatchStops(t *testing.T) {
 		}
 	})
 }
+
+// TestSilentError sends the status of an error and then no body.
+func TestSilentError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, _ := io.Pipe()
+		start := time.Now()
+		_, err := watch(context.Background(), t, &bodyTransport{status: http.StatusBadGateway, body: reader})
+		if !errors.Is(err, replica.ErrUnavailable) || time.Since(start) != streamSilence {
+			t.Errorf("error %v after %s", err, time.Since(start))
+		}
+	})
+}
