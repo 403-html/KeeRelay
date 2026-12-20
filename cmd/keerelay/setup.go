@@ -96,7 +96,7 @@ func (program *program) config() (replica.Config, error) {
 	if config.Server, err = httpclient.Address(config.Server); err != nil {
 		return config, err
 	}
-	for _, path := range []*string{&config.Database, &config.KeyFile, &config.CAFile} {
+	for _, path := range []*string{&config.Database, &config.KeyFile, &config.OldKeyFile, &config.CAFile} {
 		if *path, err = program.expand(*path); err != nil {
 			return config, err
 		}
@@ -130,21 +130,43 @@ func (program *program) enroll(ctx context.Context, config replica.Config, name 
 	if err != nil || ready {
 		return err
 	}
-	token := program.getenv(envAdminToken)
-	if token == "" {
-		if token, err = program.secret(ctx, "Admin token or device token"); err != nil {
-			return err
-		}
-	}
-	if token = strings.TrimSpace(token); token == "" {
-		return errors.New("the token is empty")
-	}
-	device, err := account.Enroll(ctx, config.Server, name, token)
+	token, err := program.token(ctx, config.Server)
 	if err != nil {
 		return err
 	}
-	program.printf("This device is %q on %s.\n", device.Name, device.Server)
+	enrolled, err := account.Enroll(ctx, config.Server, name, token)
+	if err != nil {
+		return err
+	}
+	if enrolled.CleanupError != nil {
+		program.warnf("warning: the old token is still in the credential store: %v", enrolled.CleanupError)
+	}
+	program.printf("This device is %q on %s.\n", enrolled.Device.Name, enrolled.Device.Server)
 	return nil
+}
+
+// token returns the token for a new registration. The variable counts
+// for the first server only, because a changed config could name a
+// server that must not get it.
+func (program *program) token(ctx context.Context, server string) (string, error) {
+	device, err := program.store.LoadDevice()
+	if err != nil && !errors.Is(err, replica.ErrNotConfigured) {
+		return "", err
+	}
+	token := program.getenv(envAdminToken)
+	if token != "" && err == nil && device.Server != server {
+		program.warnf("the server address changed, so %s is not used", envAdminToken)
+		token = ""
+	}
+	if token == "" {
+		if token, err = program.secret(ctx, "Admin token or device token for "+server); err != nil {
+			return "", err
+		}
+	}
+	if token = strings.TrimSpace(token); token == "" {
+		return "", errors.New("the token is empty")
+	}
+	return token, nil
 }
 
 func (program *program) account() client.Account {
@@ -176,8 +198,12 @@ func (program *program) service(ctx context.Context, config replica.Config) (cli
 	if err != nil {
 		return client.Service{}, err
 	}
+	device, err := program.store.LoadDevice()
+	if err != nil {
+		return client.Service{}, err
+	}
 	service := program.offline(ctx, config)
-	service.Remote = remote
+	service.Remote, service.DeviceID = remote, device.DeviceID
 	return service, nil
 }
 
@@ -188,7 +214,7 @@ func (program *program) offline(ctx context.Context, config replica.Config) clie
 		Server:    config.Server,
 		Files:     dbfile.Store{Backups: filepath.Join(program.store.Dir, "backups")},
 		States:    program.store,
-		Databases: &kdbxfile.Unlocker{Ask: program.ask(ctx, config.KeyFile)},
+		Databases: &kdbxfile.Unlocker{Ask: program.ask(ctx, config.KeyFile, config.OldKeyFile)},
 		Pause:     program.pause,
 	}
 }

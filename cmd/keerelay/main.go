@@ -79,6 +79,9 @@ var commands = map[string]command{
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// A merge cannot stop in the middle of the key derivation. So the
+	// second signal ends the process.
+	context.AfterFunc(ctx, stop)
 	program := &program{
 		out: os.Stdout, errs: os.Stderr, getenv: os.Getenv,
 		secret: newPrompt(os.Stdin, os.Stderr).secret, transport: transport,
@@ -128,7 +131,7 @@ func (program *program) code(err error) int {
 	case errors.Is(err, errConflicts):
 		return exitConflicts
 	}
-	_, _ = fmt.Fprintln(program.errs, "keerelay:", err)
+	program.warnf("%v", err)
 	return exitError
 }
 
@@ -148,6 +151,9 @@ func (program *program) start(ctx context.Context, selected command, args []stri
 	}
 	defer func() { _ = lock.Close() }()
 	program.store = devicestore.Store{Dir: dir}
+	if err := program.store.CheckDir(); err != nil {
+		return err
+	}
 	flags := flag.NewFlagSet("keerelay "+args[0], flag.ContinueOnError)
 	flags.SetOutput(program.errs)
 	return selected(program, ctx, flags, args[1:])

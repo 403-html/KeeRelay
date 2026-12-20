@@ -67,31 +67,45 @@ func (prompt *prompt) secret(ctx context.Context, text string) (string, error) {
 
 // ask returns the credentials for a database. The environment variable
 // counts for the first attempt only.
-func (program *program) ask(ctx context.Context, keyFile string) kdbxfile.Ask {
-	return func(label string, attempt int) (*gkp.DBCredentials, error) {
+func (program *program) ask(ctx context.Context, keyFiles ...string) kdbxfile.Ask {
+	return func(label string, attempt int) ([]*gkp.DBCredentials, error) {
 		password := program.getenv(envPassword)
 		if password != "" && attempt > 0 {
 			return nil, fmt.Errorf("%w (%s)", replica.ErrCredentials, envPassword)
 		}
 		if password == "" {
 			if attempt > 0 {
-				_, _ = fmt.Fprintln(program.errs, "The password or the key file is wrong.")
+				program.warnf("the password is wrong, or key_file in config.yaml is wrong")
 			}
 			var err error
 			if password, err = program.secret(ctx, "Master password for the "+label); err != nil {
 				return nil, err
 			}
 		}
-		return credentials(password, keyFile)
+		return credentials(password, keyFiles)
 	}
 }
 
-func credentials(password, keyFile string) (*gkp.DBCredentials, error) {
-	switch {
-	case keyFile != "" && password != "":
-		return gkp.NewPasswordAndKeyCredentials(password, keyFile)
-	case keyFile != "":
+// credentials returns the password with each key file and without one.
+// Another device can add, change or remove the key file.
+func credentials(password string, keyFiles []string) ([]*gkp.DBCredentials, error) {
+	var list []*gkp.DBCredentials
+	for _, keyFile := range keyFiles {
+		if keyFile == "" {
+			continue
+		}
+		creds, err := withKeyFile(password, keyFile)
+		if err != nil {
+			return nil, fmt.Errorf("key file: %w", err)
+		}
+		list = append(list, creds)
+	}
+	return append(list, gkp.NewPasswordCredentials(password)), nil
+}
+
+func withKeyFile(password, keyFile string) (*gkp.DBCredentials, error) {
+	if password == "" {
 		return gkp.NewKeyCredentials(keyFile)
 	}
-	return gkp.NewPasswordCredentials(password), nil
+	return gkp.NewPasswordAndKeyCredentials(password, keyFile)
 }

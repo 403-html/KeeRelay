@@ -8,6 +8,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"strconv"
 	"strings"
 
 	"github.com/403-html/keerelay/adapter/dbfile"
@@ -29,11 +31,34 @@ var kindText = map[merge.ConflictKind]string{
 }
 
 func (program *program) printf(format string, values ...any) {
-	_, _ = fmt.Fprintf(program.out, format, values...)
+	_, _ = io.WriteString(program.out, printable(fmt.Sprintf(format, values...)))
+}
+
+// warnf prints one line to the standard error. An error can have text
+// from the server, so a new line in it must not look like other output.
+func (program *program) warnf(format string, values ...any) {
+	text := strings.Join(strings.Fields(fmt.Sprintf(format, values...)), " ")
+	_, _ = io.WriteString(program.errs, "keerelay: "+printable(text)+"\n")
+}
+
+// printable escapes the characters that can control a terminal.
+func printable(text string) string {
+	var out strings.Builder
+	for _, char := range text {
+		if char == '\n' || strconv.IsPrint(char) {
+			out.WriteRune(char)
+			continue
+		}
+		quoted := strconv.QuoteRune(char)
+		out.WriteString(quoted[1 : len(quoted)-1])
+	}
+	return out.String()
 }
 
 func (program *program) sync(ctx context.Context, flags *flag.FlagSet, args []string) error {
 	dryRun := flags.Bool("dry-run", false, "show the operation, but change nothing")
+	accept := flags.Uint64("accept-revision", 0, "accept this revision, although it has old data")
+	acceptKey := flags.Bool("accept-key", false, "accept a master key that another device changed")
 	if _, err := parse(flags, args, 0); err != nil {
 		return err
 	}
@@ -45,7 +70,9 @@ func (program *program) sync(ctx context.Context, flags *flag.FlagSet, args []st
 	if err != nil {
 		return err
 	}
-	result, err := service.Sync(ctx, client.Options{DryRun: *dryRun})
+	result, err := service.Sync(ctx, client.Options{
+		DryRun: *dryRun, AcceptRevision: *accept, AcceptKey: *acceptKey,
+	})
 	if err != nil {
 		for _, operation := range result.Operations {
 			program.printf("Completed before the error: %s.\n", operation)
@@ -59,6 +86,7 @@ func (program *program) sync(ctx context.Context, flags *flag.FlagSet, args []st
 var operationText = map[replica.Operation][2]string{
 	replica.Upload:   {"Uploaded the local database.", "Would upload the local database."},
 	replica.Download: {"Downloaded the remote database.", "Would download the remote database."},
+	replica.Restore:  {"Restored the local database from the last sync.", ""},
 	replica.Merge:    {"Merged the remote changes.", "Would merge the remote changes and upload the result."},
 }
 
@@ -87,7 +115,7 @@ func (program *program) showSync(result client.Result, dryRun bool) error {
 		program.printf("The local database is at revision %d.\n", result.Base.Revision)
 	}
 	if result.AckError != nil {
-		_, _ = fmt.Fprintln(program.errs, "keerelay: warning: the server did not record the sync:", result.AckError)
+		program.warnf("warning: the server did not record the sync: %v", result.AckError)
 	}
 	return nil
 }

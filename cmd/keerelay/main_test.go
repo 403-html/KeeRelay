@@ -49,10 +49,18 @@ func (transport handlerTransport) RoundTrip(request *http.Request) (*http.Respon
 // memoryTokens is a credential store in memory.
 type memoryTokens map[string]string
 
-func (tokens memoryTokens) Set(id, token string) error { tokens[id] = token; return nil }
-func (tokens memoryTokens) Delete(id string) error     { delete(tokens, id); return nil }
-func (tokens memoryTokens) Get(id string) (string, error) {
-	if token, ok := tokens[id]; ok {
+func (tokens memoryTokens) Set(device replica.Device, token string) error {
+	tokens[device.Server+device.DeviceID] = token
+	return nil
+}
+
+func (tokens memoryTokens) Delete(device replica.Device) error {
+	delete(tokens, device.Server+device.DeviceID)
+	return nil
+}
+
+func (tokens memoryTokens) Get(device replica.Device) (string, error) {
+	if token, ok := tokens[device.Server+device.DeviceID]; ok {
 		return token, nil
 	}
 	return "", replica.ErrNoToken
@@ -70,6 +78,8 @@ type machine struct {
 	// answer is the token that the user types.
 	answer string
 	env    map[string]string
+	// creds open the database if it has a key file.
+	creds *gkp.DBCredentials
 }
 
 func newHandler(t *testing.T, logs *bytes.Buffer) http.Handler {
@@ -104,8 +114,7 @@ func (machine *machine) run(code int, args ...string) string {
 		getenv: func(key string) string { return machine.env[key] },
 		secret: func(_ context.Context, text string) (string, error) {
 			machine.prompts = append(machine.prompts, text)
-			switch text {
-			case "Admin token or device token":
+			if strings.HasPrefix(text, "Admin token") {
 				return machine.answer, nil
 			}
 			return master, nil
@@ -131,13 +140,22 @@ func (machine *machine) want(output string, parts ...string) {
 	}
 }
 
-func (machine *machine) edit(password string) {
+func (machine *machine) open() *gkp.Database {
 	machine.t.Helper()
-	creds := gkp.NewPasswordCredentials(master)
+	creds := machine.creds
+	if creds == nil {
+		creds = gkp.NewPasswordCredentials(master)
+	}
 	db, err := kdbxfile.Open(machine.path, creds)
 	if err != nil {
 		machine.t.Fatal(err)
 	}
+	return db
+}
+
+func (machine *machine) edit(password string) {
+	machine.t.Helper()
+	db := machine.open()
 	entry := &db.Content.Root.Groups[0].Entries[0]
 	entry.Values[entry.GetIndex("Password")].Value.Content = password
 	entry.Times.LastModificationTime = &wrappers.TimeWrapper{Time: time.Now()}
