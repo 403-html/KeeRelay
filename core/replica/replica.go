@@ -24,13 +24,16 @@ var (
 	ErrCorrupt       = errors.New("the database is corrupt or incompatible")
 	ErrNoAncestor    = errors.New("the local database is not a revision of the vault")
 	ErrRemoteReset   = errors.New("the vault on the server is older than the last sync")
-	ErrBaseLost      = errors.New("the common ancestor is not available")
-	ErrLocalChanged  = errors.New("another program changed the local database")
-	ErrUnavailable   = errors.New("the server is not available")
-	ErrCredentials   = errors.New("the password or the key file is wrong")
-	ErrKeys          = errors.New("both sides changed the master key in different ways")
-	ErrNoConflict    = errors.New("there is no such conflict")
-	ErrOutdated      = errors.New("the databases changed after the conflict, run sync again")
+	ErrOldData       = errors.New("the server sent old data as a new revision")
+	ErrNewKey        = errors.New("the remote database has another master key. " +
+		"If you changed the key on another device, run sync -accept-key")
+	ErrBaseLost     = errors.New("the common ancestor is not available")
+	ErrLocalChanged = errors.New("another program changed the local database")
+	ErrUnavailable  = errors.New("the server is not available")
+	ErrCredentials  = errors.New("the password or the key file is wrong")
+	ErrKeys         = errors.New("both sides changed the master key in different ways")
+	ErrNoConflict   = errors.New("there is no such conflict")
+	ErrOutdated     = errors.New("the databases changed after the conflict, run sync again")
 )
 
 // Config has the settings that the user edits. It has no token.
@@ -38,7 +41,9 @@ type Config struct {
 	Server   string `yaml:"server"`
 	Database string `yaml:"database"`
 	KeyFile  string `yaml:"key_file,omitempty"`
-	CAFile   string `yaml:"ca_file,omitempty"`
+	// OldKeyFile opens the databases from before a change of the key file.
+	OldKeyFile string `yaml:"old_key_file,omitempty"`
+	CAFile     string `yaml:"ca_file,omitempty"`
 }
 
 // Device is the registration of this device on a server. Its token is
@@ -64,13 +69,14 @@ func SyncedOf(rev vault.Revision) Synced {
 type Operation string
 
 // Sync operations. Adopt means that both sides have the same data, but
-// the device did not record the revision yet.
+// the device did not record the revision yet. Restore is for the setup.
 const (
 	None     Operation = "none"
 	Adopt    Operation = "adopt"
 	Upload   Operation = "upload"
 	Download Operation = "download"
 	Merge    Operation = "merge"
+	Restore  Operation = "restore"
 )
 
 // Decide selects the operation for a local digest and the latest

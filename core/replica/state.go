@@ -4,12 +4,18 @@
 package replica
 
 import (
+	"cmp"
+	"slices"
+
 	"github.com/403-html/keerelay/core/merge"
 	"github.com/403-html/keerelay/core/vault"
 )
 
 // StateVersion is the version of the state format.
 const StateVersion = 1
+
+// maxSeen is the most digests in State.Seen.
+const maxSeen = 1000
 
 // State is the sync state of the linked database. It has digests, UUIDs
 // and choices only. The snapshots are encrypted KDBX files.
@@ -22,6 +28,11 @@ type State struct {
 	// Base is the common ancestor of the local and the remote database.
 	Base         Synced `json:"base"`
 	Acknowledged uint64 `json:"acknowledged"`
+	// AckDevice is the device that acknowledged the revision.
+	AckDevice string `json:"ack_device,omitempty"`
+	// Seen has the digests of the last common ancestors. A server that
+	// sends one of them again goes back to old data.
+	Seen []string `json:"seen,omitempty"`
 	// Uploading is the digest of an upload without a recorded result.
 	Uploading string `json:"uploading,omitempty"`
 	// Merging is a merge that possibly did not replace the local file yet.
@@ -52,8 +63,35 @@ func (state State) Snapshots() map[string]bool {
 // older operations end here.
 func (state State) Advance(base Synced) State {
 	state.Base = base
+	state = state.Forget(base.SHA256)
+	state.Seen = append(state.Seen, base.SHA256)
+	state.Seen = state.Seen[max(0, len(state.Seen)-maxSeen):]
 	state.Uploading, state.Merging, state.Conflict = "", nil, nil
 	return state
+}
+
+// Last is the digest of the last data that this device synced. Before the
+// first revision, it is the data of the first upload. It can be empty.
+func (state State) Last() string {
+	return cmp.Or(state.Base.SHA256, state.Uploading)
+}
+
+// Forget returns the state without a digest in Seen. The user uses it to
+// accept a restored revision.
+func (state State) Forget(sha string) State {
+	var seen []string
+	for _, old := range state.Seen {
+		if old != sha {
+			seen = append(seen, old)
+		}
+	}
+	state.Seen = seen
+	return state
+}
+
+// HasSeen reports if the data was a common ancestor before.
+func (state State) HasSeen(sha string) bool {
+	return slices.Contains(state.Seen, sha)
 }
 
 // Recover completes the records of a sync that stopped early, for

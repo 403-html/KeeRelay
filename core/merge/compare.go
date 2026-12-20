@@ -62,6 +62,14 @@ var plainFields = map[string]bool{
 	"expiry": true, "quality": true, groupName: true,
 }
 
+// Related reports if two databases have the same root group. Copies of
+// one database have the same root group, and a merge needs it.
+func Related(left, right *gkp.Database) bool {
+	leftTree, leftErr := newTree(left)
+	rightTree, rightErr := newTree(right)
+	return leftErr == nil && rightErr == nil && leftTree.root == rightTree.root
+}
+
 // Compare returns both versions of each conflict of a merge plan.
 func Compare(base, local, remote *gkp.Database, conflicts []Conflict) ([]Comparison, error) {
 	var trees [3]*tree
