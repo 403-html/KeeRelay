@@ -40,11 +40,18 @@ test-vendor:
 $(GREMLINS):
 	GOBIN=$(BIN) go install github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION)
 
-# Mutation tests for the merge rules. They are slow, so check does not run them.
+# Packages with the merge rules, the sync rules and the sync use cases.
+MUTATION_PKGS := ./core/merge ./core/vault ./core/retention ./app/relay
+
+# Mutation tests. They are slow, so check does not run them.
 mutation: $(GREMLINS)
-	$(GREMLINS) unleash --cross-package --coverpkg ./core/merge --workers 3 \
-		--timeout-min 120s --threshold-efficacy $(MUTATION_THRESHOLD) \
-		--threshold-mcover $(MUTATION_THRESHOLD) --fail-on timed-out ./core/merge
+	@for pkg in $(MUTATION_PKGS); do \
+		echo "mutation: $$pkg"; \
+		$(GREMLINS) unleash --cross-package --coverpkg $$pkg --workers 3 \
+			--timeout-min 120s --threshold-efficacy $(MUTATION_THRESHOLD) \
+			--threshold-mcover $(MUTATION_THRESHOLD) --fail-on timed-out $$pkg \
+			|| exit 1; \
+	done
 
 # Use the git hooks in .githooks. Run this once after you clone.
 hooks:

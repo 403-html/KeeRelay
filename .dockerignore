@@ -1,0 +1,6 @@
+.git
+bin
+*.kdbx
+merge-report.json
+deploy/certs
+deploy/admin-token.txt

@@ -93,8 +93,12 @@ export KEERELAY_PASSWORD='...'
 go run ./cmd/keerelay-merge -base base.kdbx -local home.kdbx -remote travel.kdbx
 ```
 
+Milestone 2, the sync server, stores the encrypted revisions. It runs
+in Docker. See [docs/server.md](docs/server.md) for the steps.
+
 See [docs/merge.md](docs/merge.md) for the merge rules and the report format,
-and [docs/architecture.md](docs/architecture.md) for the code layout.
+[docs/server.md](docs/server.md) for the server and its API, and
+[docs/architecture.md](docs/architecture.md) for the code layout.
 
 ## Development
 

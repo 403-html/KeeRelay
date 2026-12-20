@@ -1,0 +1,29 @@
+# Run the KeeRelay server with Docker Compose. See docs/server.md.
+services:
+  keerelay:
+    build: ..
+    image: keerelay-server
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    environment:
+      KEERELAY_ADMIN_TOKEN_FILE: /run/secrets/keerelay_admin_token
+    secrets:
+      - keerelay_admin_token
+    volumes:
+      - keerelay-data:/data
+      - ./keerelay.yaml:/etc/keerelay/keerelay.yaml:ro
+      - ./certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "/keerelay-server", "health", "-insecure",
+             "-url", "https://127.0.0.1:8443/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+secrets:
+  keerelay_admin_token:
+    file: ./admin-token.txt
+
+volumes:
+  keerelay-data:

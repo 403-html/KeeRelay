@@ -70,10 +70,10 @@ replies.
     complexity limits.
   - `tools/conventions`: comment size, name length and license headers.
   - `go test -race` for the project and for `third_party/gokeepasslib`.
-- `make mutation` runs mutation tests on `core/merge` with `gremlins`.
-  It is slow, so `make check` does not run it. Run it when you change
-  the merge rules.
-  - The tests of `core/merge` must kill 100% of the mutants and reach
+- `make mutation` runs mutation tests with `gremlins` on `core/merge`,
+  `core/vault`, `core/retention` and `app/relay`. It is slow, so
+  `make check` does not run it. Run it when you change these packages.
+  - The tests of each package must kill 100% of the mutants and reach
     100% of them.
   - A mutant that no test can kill is a sign of code that is too
     complex. Simplify the code. Do not exclude the mutant.

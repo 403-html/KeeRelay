@@ -1,0 +1,29 @@
+# KeeRelay server configuration. See docs/server.md.
+# With TLS, the default is ":8443". Without TLS, it is "127.0.0.1:8080".
+listen: ":8443"
+data_dir: /data
+# The largest KDBX file that the server accepts, in bytes (64 MiB).
+max_upload_size: 67108864
+# The largest total size of all revisions, in bytes (10 GiB). 0 is no limit.
+max_storage_size: 10737418240
+# The most uploads and downloads at the same time.
+max_transfers: 4
+
+tls:
+  cert_file: /certs/cert.pem
+  key_file: /certs/key.pem
+  # Set to true and remove the two files above if a reverse proxy
+  # terminates TLS. The server then serves plain HTTP. Set listen to an
+  # address that only the proxy can reach.
+  behind_proxy: false
+
+retention:
+  enabled: true
+  recent: 10
+  daily: 7
+  weekly: 4
+  monthly: 12
+  yearly: 3
+  timezone: UTC
+  cleanup_interval: 24h
+  protect_merge_bases: true
