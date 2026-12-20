@@ -83,7 +83,9 @@ type Service struct {
 	settled  string
 	failures int
 	tried    time.Time
-	last     time.Time
+	// looked is the time of the last answer to an event of the server.
+	looked time.Time
+	last   time.Time
 }
 
 // hints tell the daemon to look for changes.
@@ -93,6 +95,8 @@ type hints struct {
 	// local and remote start a sync only if there is a change.
 	local  bool
 	remote uint64
+	// opened means that a new event stream possibly missed events.
+	opened bool
 }
 
 // New returns a daemon. It continues a pause from before a restart.

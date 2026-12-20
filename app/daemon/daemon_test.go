@@ -308,11 +308,14 @@ func TestMissingFile(t *testing.T) {
 func TestRemoteChange(t *testing.T) {
 	run(t, func(t *testing.T, world *world) {
 		world.settled()
+		world.wait(tick)
 		send(t, world.stream, 1)
 		world.wantSyncs(world.wait(0), 0)
 		world.with(func() { world.inSync = false })
 		send(t, world.stream, 2)
-		world.wantSyncs(world.wait(0), 1)
+		// The last answer to an event was a moment ago.
+		world.wantSyncs(world.wait(tick-time.Millisecond), 0)
+		world.wantSyncs(world.wait(time.Millisecond), 1)
 		if !slices.Equal(world.asked, []uint64{1, 2}) {
 			t.Errorf("compared with %v", world.asked)
 		}
@@ -556,5 +559,67 @@ func TestBrokenReportFile(t *testing.T) {
 		if err := world.service.Pause(); !errors.Is(err, errBroken) {
 			t.Errorf("error %v", err)
 		}
+	})
+}
+
+// TestEventStorm sends many events, like a hostile server.
+func TestEventStorm(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		want int
+	}{
+		// One sync each 5 seconds is the most.
+		{nil, 12},
+		// After 5, 10 and 20 seconds. The next one is after 75 seconds.
+		{replica.ErrCorrupt, 3},
+		{replica.ErrLocked, 0},
+	} {
+		run(t, func(t *testing.T, world *world) {
+			world.settled()
+			world.with(func() { world.inSync, world.err = false, test.err })
+			world.service.Sync()
+			world.wait(0)
+			before := world.count()
+			for i := range 605 {
+				send(t, world.stream, uint64(i%2)*9)
+				world.wait(100 * time.Millisecond)
+			}
+			world.wantSyncs(world.count()-before, test.want)
+		})
+	}
+}
+
+// TestKnownRevisionStorm checks that events do not cause much work, also
+// if there is nothing to sync.
+func TestKnownRevisionStorm(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.settled()
+		world.wait(tick)
+		for range 100 {
+			send(t, world.stream, 1)
+			world.wait(100 * time.Millisecond)
+		}
+		if len(world.asked) > 3 {
+			t.Errorf("%d comparisons in 10 seconds", len(world.asked))
+		}
+		world.wantSyncs(world.wait(status.IdleDelay), 1)
+	})
+}
+
+func TestPauseWhileTheFileChanges(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.settled()
+		world.with(func() { world.stamps = []string{"two"} })
+		world.service.Sync()
+		world.wait(settle / 2)
+		if err := world.service.Pause(); err != nil {
+			t.Fatal(err)
+		}
+		world.wantSyncs(world.wait(time.Minute), 0)
+		world.want(status.Paused)
+		if err := world.service.Resume(); err != nil {
+			t.Fatal(err)
+		}
+		world.wantSyncs(world.wait(0), 1)
 	})
 }

@@ -77,7 +77,7 @@ func (service *Service) follow(ctx context.Context) {
 // the stream is new, and that the daemon possibly missed events.
 func (hints *hints) see(number uint64) {
 	if number == 0 {
-		hints.force = true
+		hints.opened = true
 		return
 	}
 	hints.remote = number
@@ -93,16 +93,13 @@ func (service *Service) setLive(live bool) {
 func (service *Service) needed() bool {
 	now := service.config.Now()
 	// The monotonic clock can stop during a sleep. Compare the wall clock.
-	slept := now.Round(0).Sub(service.last.Round(0)).Abs() > service.config.Tick+maxJump
-	service.lock.Lock()
-	taken, report := service.hints, service.report
-	service.hints = hints{}
-	due := now.Round(0).Sub(service.tried.Round(0)) >= status.Delay(report.State, service.failures, service.live)
-	service.lock.Unlock()
+	slept := since(now, service.last).Abs() > service.config.Tick+maxJump
+	taken, report, live := service.take(now)
 	if report.Paused {
 		return false
 	}
-	if taken.force || slept || due {
+	due := since(now, service.tried) >= status.Delay(report.State, service.failures, live)
+	if taken.force || taken.opened || slept || due {
 		return true
 	}
 	if !taken.local && taken.remote == 0 {
@@ -112,12 +109,36 @@ func (service *Service) needed() bool {
 	return report.State != status.Synced || !service.config.Vault.InSync(taken.remote)
 }
 
+// take returns the hints and removes them. It keeps the events of the
+// server for later, if the server sends them too fast.
+func (service *Service) take(now time.Time) (hints, status.Report, bool) {
+	service.lock.Lock()
+	defer service.lock.Unlock()
+	taken, later := service.hints, hints{}
+	delay := status.EventDelay(service.report.State, service.failures, service.live)
+	if since(now, service.looked).Abs() < delay {
+		later.opened, later.remote = taken.opened, taken.remote
+		taken.opened, taken.remote = false, 0
+	}
+	if taken.remote != 0 {
+		service.looked = now
+	}
+	service.hints = later
+	return taken, service.report, service.live
+}
+
+// since compares the wall clock, also after a sleep of the device.
+func since(now, past time.Time) time.Duration { return now.Round(0).Sub(past.Round(0)) }
+
 // attempt does one sync and records the result.
 func (service *Service) attempt(ctx context.Context) {
 	err := service.settle(ctx)
 	var result client.Result
 	if err == nil {
-		service.begin()
+		if !service.begin() {
+			// The user paused the sync while a program wrote the file.
+			return
+		}
 		result, err = service.config.Vault.Sync(ctx)
 	}
 	if ctx.Err() != nil {
@@ -155,6 +176,7 @@ func (service *Service) settle(ctx context.Context) error {
 
 func (service *Service) record(result client.Result, err error) {
 	service.tried = service.config.Now()
+	service.looked = service.tried
 	if err == nil {
 		service.failures = 0
 	} else {
@@ -181,12 +203,17 @@ func (service *Service) record(result client.Result, err error) {
 	})
 }
 
-// begin drops the hints so far, because the sync reads both sides again.
-func (service *Service) begin() {
-	service.lock.Lock()
-	service.hints = hints{}
-	service.lock.Unlock()
-	service.show(status.Synchronizing)
+// begin reports if a sync can start. It drops the hints so far, because
+// the sync reads both sides again.
+func (service *Service) begin() bool {
+	paused := false
+	service.save(func(report *status.Report) {
+		service.hints = hints{}
+		if paused = report.Paused; !paused {
+			report.State = status.Synchronizing
+		}
+	})
+	return !paused
 }
 
 func (service *Service) show(state status.State) {

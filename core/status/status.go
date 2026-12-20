@@ -122,6 +122,16 @@ func Delay(state State, failures int, live bool) time.Duration {
 	return Backoff(failures, maxDelay)
 }
 
+// EventDelay returns the shortest time between two syncs after events of
+// the server. After a failure, only the schedule counts.
+func EventDelay(state State, failures int, live bool) time.Duration {
+	switch state {
+	case Synced, Conflict, Offline:
+		return firstDelay
+	}
+	return Delay(state, failures, live)
+}
+
 // Backoff returns the delay after a number of failures in a row. It
 // doubles after each failure, up to the limit.
 func Backoff(failures int, limit time.Duration) time.Duration {

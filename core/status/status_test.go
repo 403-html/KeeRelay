@@ -83,3 +83,14 @@ func TestReport(t *testing.T) {
 		t.Errorf("a pause must show: %+v", later.Visible())
 	}
 }
+
+func TestEventDelay(t *testing.T) {
+	for state, want := range map[status.State]time.Duration{
+		status.Synced: 5 * time.Second, status.Conflict: 5 * time.Second, status.Offline: 5 * time.Second,
+		status.Locked: 10 * time.Minute, status.Error: 20 * time.Second, status.Waiting: 20 * time.Second,
+	} {
+		if got := status.EventDelay(state, 3, true); got != want {
+			t.Errorf("EventDelay(%s) = %s, want %s", state, got, want)
+		}
+	}
+}
