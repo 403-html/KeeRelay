@@ -68,7 +68,8 @@ change.
 | Upload of an old revision, for example a copied backup | Stops | Stops |
 | Upload of a damaged KDBX 3 file | Stops if the file has less than half of its size | Stops |
 | Download of a damaged file or another database | Not found | Stops |
-| Many downloads | Stops after 3 downloads in 10 minutes | No limit |
+| Download that needs much more work to open | Does not open it | Stops |
+| Many downloads | Stops after 3 downloads in 10 minutes or 20 in 24 hours | No limit |
 
 Run `keerelay unlock` for the best protection. It also removes the limit
 for downloads. You need this if another device saves the database often.
@@ -116,16 +117,22 @@ system can write memory to the swap space or to the hibernation file. Go
 also cannot erase the password from memory at once. Encrypt the disk, or
 use `unlock` only for a merge.
 
-If another device changed the master key, the daemon stops. Run
-`keerelay sync` in a terminal. It asks for each password.
+If you change the master key on any device, the status becomes `locked` or
+`error`. This also applies to the device where you changed it, if the daemon
+has the password. Do these steps:
+
+1. Run `keerelay sync` in a terminal. It asks for each password that it
+   needs.
+2. Run `keerelay unlock` with the new password.
 
 ## Password managers
 
 **Caution:** Let your KeePass app load the database again when the file
 changes. An app that does not do this can save old data over a downloaded
-revision. The daemon cannot see this without the password. It then uploads
-the old data as your change. The other changes stay only in the revisions
-on the server and in `backups`.
+revision. The daemon cannot see this, also not with the password. It then
+uploads the old data as your change. Before the upload, it puts the
+downloaded version into `backups`, with `-received` in the name. The server
+also has that revision until its cleanup.
 
 - KeePassXC: keep "Automatically reload the database when modified
   externally" on.

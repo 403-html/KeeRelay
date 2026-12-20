@@ -122,8 +122,9 @@ conflict needs no choice, and the client reports it.
 - The client makes a backup before each replacement. It keeps the last 10
   backups in the `backups` directory. It also keeps the first backup of
   each day, for the last 30 days with a backup. The name of a downloaded
-  version ends with `-received`. These versions have their own limits, so
-  they do not push out the versions that you made.
+  version ends with `-received`. These versions have their own limit of the
+  last 50, so they do not push out the versions that you made.
+- If a replacement fails, the next try does not make the same backup again.
 - It writes a temporary file, syncs it and renames it.
 - It reads the local file again directly before the rename. If another
   program changed the file, the client keeps the file and starts again.
@@ -153,6 +154,8 @@ client has these protections:
 - It remembers the digests of the last 10000 synced revisions. If one of
   them comes back as a new revision, the client stops. After a planned
   restore on the server, run `keerelay sync -accept-revision <number>`.
+- It also remembers uploads that the server said had failed. If one of them
+  comes back after a newer upload, the client stops.
 - It accepts a new master key from the server in a merge only with
   `keerelay sync -accept-key`.
 - It checks the header of a KDBX 3 file with the digest in the encrypted
