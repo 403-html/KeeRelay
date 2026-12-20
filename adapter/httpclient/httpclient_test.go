@@ -221,3 +221,33 @@ func TestNetworkErrors(t *testing.T) {
 		t.Errorf("error %v, want canceled", err)
 	}
 }
+
+// TestDeviceID refuses an ID that could control a terminal or a command.
+func TestDeviceID(t *testing.T) {
+	for id, good := range map[string]bool{
+		"0a1b": true, "": false, "x\\nlist-keychains": false, "\\u001b[2J": false, "a b": false, "AB": false,
+		strings.Repeat("a", 65): false,
+	} {
+		client := newClient(t, func(writer http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(writer, `{"id":"`+id+`","device_id":"`+id+`","token":"t","name":"n"}`)
+		})
+		_, selfErr := client.Self(context.Background(), testToken)
+		_, _, err := client.Register(context.Background(), testToken, "n")
+		if (selfErr == nil) != good || (err == nil) != good {
+			t.Errorf("ID %q: errors %v and %v", id, selfErr, err)
+		}
+	}
+}
+
+func TestSizeLimits(t *testing.T) {
+	client := newClient(t, func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Length", "268435457")
+		writer.WriteHeader(http.StatusOK)
+	})
+	if _, err := client.Download(context.Background(), 1); !errors.Is(err, ErrResponse) || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("error %v for a large download", err)
+	}
+	if _, err := client.Upload(context.Background(), vault.Upload{Data: make([]byte, maxDatabase+1)}); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("error %v for a large upload", err)
+	}
+}

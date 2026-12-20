@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -120,11 +121,39 @@ func TestPrune(t *testing.T) {
 	}
 	names, err := filepath.Glob(filepath.Join(store.Backups, "*"))
 	must(t, err)
-	if len(names) != maxBackups {
-		t.Fatalf("%d backups, want %d", len(names), maxBackups)
+	if len(names) != maxBackups+1 {
+		t.Fatalf("%d backups, want %d", len(names), maxBackups+1)
 	}
-	if data, _ := os.ReadFile(names[0]); string(data) != "1" {
-		t.Fatalf("the first backup is %q, want the third oldest", data)
+	for i, want := range []string{"old", "1"} {
+		if data, _ := os.ReadFile(names[i]); string(data) != want {
+			t.Fatalf("backup %d is %q, want %q", i, data, want)
+		}
+	}
+}
+
+// TestExpired checks the first backup of each day.
+func TestExpired(t *testing.T) {
+	var names, want []string
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for day := range maxDays + 1 {
+		for hour := range 2 {
+			name := start.AddDate(0, 0, day).Add(time.Duration(hour) * time.Hour).Format(timeFormat)
+			names = append(names, name)
+			if hour == 1 {
+				want = append(want, name)
+			}
+		}
+	}
+	// The last day has the most backups, so the limit of days counts.
+	for second := range maxBackups {
+		names = append(names, start.AddDate(0, 0, maxDays).Add(2*time.Hour+time.Duration(second)*time.Second).Format(timeFormat))
+	}
+	want = append(want, names[0])
+	if got := expired(names); !slices.Equal(got, want) {
+		t.Fatalf("expired %v, want %v", got, want)
+	}
+	if got := expired(names[:maxBackups]); len(got) != 0 {
+		t.Fatalf("expired %v of the last backups", got)
 	}
 }
 

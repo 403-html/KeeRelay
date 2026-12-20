@@ -16,24 +16,29 @@ func TestStore(t *testing.T) {
 	keyring.MockInit()
 	t.Cleanup(keyring.MockRestore)
 	var store Store
-	if _, err := store.Get("id"); !errors.Is(err, replica.ErrNoToken) {
+	device := replica.Device{Server: "https://one", DeviceID: "a1"}
+	if _, err := store.Get(device); !errors.Is(err, replica.ErrNoToken) {
 		t.Fatalf("error %v without a token", err)
 	}
-	if err := store.Set("id", "token"); err != nil {
+	if err := store.Set(device, "token"); err != nil {
 		t.Fatal(err)
 	}
-	if token, err := store.Get("id"); err != nil || token != "token" {
+	if token, err := store.Get(device); err != nil || token != "token" {
 		t.Fatalf("token %q, %v", token, err)
 	}
-	if err := store.Delete("id"); err != nil {
+	other := replica.Device{Server: "https://two", DeviceID: "a1"}
+	if _, err := store.Get(other); !errors.Is(err, replica.ErrNoToken) {
+		t.Fatalf("error %v for the same ID on another server", err)
+	}
+	if err := store.Delete(device); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete("id"); !errors.Is(err, replica.ErrNoToken) {
+	if err := store.Delete(device); !errors.Is(err, replica.ErrNoToken) {
 		t.Fatalf("error %v for a second delete", err)
 	}
 	broken := errors.New("no service")
 	keyring.MockInitWithError(broken)
-	if err := store.Set("id", "token"); !errors.Is(err, broken) {
+	if err := store.Set(device, "token"); !errors.Is(err, broken) {
 		t.Fatalf("error %v without a credential store", err)
 	}
 }

@@ -30,7 +30,7 @@ const (
 	headerTimeout  = 2 * time.Minute
 	dialTimeout    = 15 * time.Second
 	maxJSON        = 16 << 20
-	maxDatabase    = 1 << 30
+	maxDatabase    = 256 << 20
 	maxErrorText   = 200
 )
 
@@ -39,6 +39,7 @@ var (
 	ErrAddress  = errors.New("the server address must be an https URL without a path, or http on a loopback address")
 	ErrCA       = errors.New("the CA file has no PEM certificate")
 	ErrTLS      = errors.New("the TLS certificate of the server is not valid")
+	ErrTooLarge = errors.New("the database is larger than 256 MiB")
 	ErrResponse = errors.New("the server sent an invalid response")
 )
 
@@ -131,6 +132,9 @@ func (client *Client) send(ctx context.Context, req call) ([]byte, http.Header, 
 		return nil, nil, transportError(ctx, err)
 	}
 	defer func() { _ = response.Body.Close() }()
+	if response.ContentLength > req.limit {
+		return nil, nil, fmt.Errorf("%w: the response is too large", ErrResponse)
+	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, req.limit+1))
 	if err != nil {
 		return nil, nil, transportError(ctx, err)

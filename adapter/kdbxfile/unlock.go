@@ -21,8 +21,9 @@ const maxAsks = 3
 // library does not export these errors.
 const wrongKey = "Wrong password?"
 
-// Ask returns the credentials for a database. attempt starts at 0.
-type Ask func(label string, attempt int) (*gkp.DBCredentials, error)
+// Ask returns the credentials that can open a database. One password can
+// go with different key files. attempt starts at 0.
+type Ask func(label string, attempt int) ([]*gkp.DBCredentials, error)
 
 // Unlocker implements the client.Databases port. It asks for credentials
 // only when it decrypts, and uses them again for the next database.
@@ -38,25 +39,26 @@ func (unlocker *Unlocker) Check(data []byte) error {
 
 // Open decrypts a database in memory.
 func (unlocker *Unlocker) Open(label string, data []byte) (*gkp.Database, error) {
-	for _, creds := range unlocker.known {
+	db, err := unlockAny(data, unlocker.known)
+	for attempt := 0; attempt < maxAsks && errors.Is(err, replica.ErrCredentials); attempt++ {
+		creds, askErr := unlocker.Ask(label, attempt)
+		if askErr != nil {
+			return nil, askErr
+		}
+		if db, err = unlockAny(data, creds); err == nil {
+			unlocker.known = append(unlocker.known, db.Credentials)
+		}
+	}
+	return db, err
+}
+
+// unlockAny tries the credentials in their order.
+func unlockAny(data []byte, list []*gkp.DBCredentials) (*gkp.Database, error) {
+	for _, creds := range list {
 		db, err := unlock(data, creds)
 		if !errors.Is(err, replica.ErrCredentials) {
 			return db, err
 		}
-	}
-	for attempt := range maxAsks {
-		creds, err := unlocker.Ask(label, attempt)
-		if err != nil {
-			return nil, err
-		}
-		db, err := unlock(data, creds)
-		if errors.Is(err, replica.ErrCredentials) {
-			continue
-		}
-		if err == nil {
-			unlocker.known = append(unlocker.known, creds)
-		}
-		return db, err
 	}
 	return nil, replica.ErrCredentials
 }
@@ -76,15 +78,15 @@ func (unlocker *Unlocker) Encode(db *gkp.Database) ([]byte, error) {
 
 // unlock tells a wrong key apart from a damaged file.
 func unlock(data []byte, creds *gkp.DBCredentials) (*gkp.Database, error) {
-	if err := Check(data); err != nil {
-		return nil, err
-	}
 	db, err := Decode(bytes.NewReader(data), creds)
 	if err == nil {
 		return db, nil
 	}
 	if cause := errors.Unwrap(err); cause != nil && strings.HasPrefix(cause.Error(), wrongKey) {
 		return nil, replica.ErrCredentials
+	}
+	if errors.Is(err, replica.ErrCorrupt) {
+		return nil, err
 	}
 	return nil, fmt.Errorf("%w: %w", replica.ErrCorrupt, err)
 }

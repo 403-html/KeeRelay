@@ -73,9 +73,9 @@ func TestUnlocker(t *testing.T) {
 	for _, version := range []gkp.DatabaseOption{gkp.WithDatabaseKDBXVersion40(), gkp.WithDatabaseKDBXVersion3()} {
 		data := encoded(t, version)
 		answers, asks := []string{wrong, right}, 0
-		unlocker := &Unlocker{Ask: func(string, int) (*gkp.DBCredentials, error) {
+		unlocker := &Unlocker{Ask: func(string, int) ([]*gkp.DBCredentials, error) {
 			asks++
-			return gkp.NewPasswordCredentials(answers[min(asks, len(answers))-1]), nil
+			return []*gkp.DBCredentials{gkp.NewPasswordCredentials(answers[min(asks, len(answers))-1])}, nil
 		}}
 		for range 2 {
 			db, err := unlocker.Open("test", data)
@@ -102,8 +102,8 @@ func TestUnlocker(t *testing.T) {
 func TestUnlockerDamage(t *testing.T) {
 	data := encoded(t, gkp.WithDatabaseKDBXVersion40())
 	data[len(data)-100]++
-	unlocker := &Unlocker{Ask: func(string, int) (*gkp.DBCredentials, error) {
-		return gkp.NewPasswordCredentials(right), nil
+	unlocker := &Unlocker{Ask: func(string, int) ([]*gkp.DBCredentials, error) {
+		return []*gkp.DBCredentials{gkp.NewPasswordCredentials(right)}, nil
 	}}
 	if _, err := unlocker.Open("test", data); !errors.Is(err, replica.ErrCorrupt) {
 		t.Fatalf("error %v for a damaged block", err)

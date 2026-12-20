@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -30,11 +31,26 @@ const (
 	snapshotDir = "snapshots"
 	snapshotExt = ".kdbx"
 	dirMode     = 0o700
+	othersWrite = 0o022
 )
 
 // Store implements the client.States and client.Devices ports.
 type Store struct {
 	Dir string
+}
+
+// CheckDir refuses a directory that other users can write. They could
+// replace the settings there and send the token to another server.
+func (store Store) CheckDir() error {
+	info, err := os.Stat(store.Dir)
+	if err != nil {
+		return err
+	}
+	// Windows has no such mode. The user profile protects the directory.
+	if runtime.GOOS != "windows" && info.Mode().Perm()&othersWrite != 0 {
+		return fmt.Errorf("other users can write to %s, run chmod 700 on it", store.Dir)
+	}
+	return nil
 }
 
 // LoadConfig returns the settings of the user. Without a file, they are

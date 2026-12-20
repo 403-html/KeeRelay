@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 
+	gkp "github.com/tobischo/gokeepasslib/v3"
+
 	"github.com/403-html/keerelay/core/replica"
 )
 
@@ -29,8 +31,9 @@ type preamble struct {
 	Minor, Major               uint16
 }
 
-// Check finds a file that is not a KDBX file, has an unknown version or
-// is truncated. It needs no password, so it cannot find all damage.
+// Check finds a file that is not a KDBX file, has an unknown version, is
+// truncated or has a very slow key derivation. It needs no password, so
+// it cannot find all damage.
 func Check(data []byte) error {
 	reader := bytes.NewReader(data)
 	var start preamble
@@ -42,19 +45,21 @@ func Check(data []byte) error {
 	}
 	switch start.Major {
 	case version3:
-		return check3(reader)
+		return check3(reader, data)
 	case version4:
 		return check4(reader, data)
 	}
 	return corrupt(fmt.Sprintf("KDBX version %d is not supported", start.Major))
 }
 
-// check3 checks that encrypted blocks follow the header.
-func check3(reader *bytes.Reader) error {
-	if err := skipHeader[uint16](reader); err != nil {
+// check3 checks that encrypted data follows the header. ChaCha20 is a
+// stream cipher, so only its data can have any size.
+func check3(reader *bytes.Reader, data []byte) error {
+	if err := checkHeader[uint16](reader); err != nil {
 		return err
 	}
-	if size := reader.Len(); size == 0 || size%aes.BlockSize != 0 {
+	stream := bytes.Contains(data[:len(data)-reader.Len()], gkp.CipherChaCha20)
+	if size := reader.Len(); size == 0 || !stream && size%aes.BlockSize != 0 {
 		return corrupt("the encrypted data is truncated")
 	}
 	return nil
@@ -62,7 +67,7 @@ func check3(reader *bytes.Reader) error {
 
 // check4 checks the header digest and the chain of encrypted blocks.
 func check4(reader *bytes.Reader, data []byte) error {
-	if err := skipHeader[uint32](reader); err != nil {
+	if err := checkHeader[uint32](reader); err != nil {
 		return err
 	}
 	want := sha256.Sum256(data[:len(data)-reader.Len()])
@@ -97,22 +102,23 @@ func skipBlock(reader *bytes.Reader) (uint32, error) {
 	return size, skip(reader, int64(size))
 }
 
-// skipHeader skips the header fields. Size is the type of a field size.
-func skipHeader[Size uint16 | uint32](reader *bytes.Reader) error {
+// checkHeader reads the header fields. Size is the type of a field size.
+func checkHeader[Size uint16 | uint32](reader *bytes.Reader) error {
 	for reader.Len() > 0 {
-		field, err := reader.ReadByte()
-		if err != nil {
-			return corrupt(err.Error())
-		}
+		var field uint8
 		var size Size
+		if err := read(reader, &field); err != nil {
+			return err
+		}
 		if err := read(reader, &size); err != nil {
 			return err
 		}
-		if err := skip(reader, int64(size)); err != nil {
+		value, err := take(reader, int64(size))
+		if err != nil {
 			return err
 		}
-		if field == 0 {
-			return nil
+		if err := checkField(field, value); err != nil || field == 0 {
+			return err
 		}
 	}
 	return corrupt("the header is truncated")
@@ -131,6 +137,15 @@ func skip(reader *bytes.Reader, size int64) error {
 	}
 	_, err := reader.Seek(size, io.SeekCurrent)
 	return err
+}
+
+// take returns the next bytes of the file.
+func take(reader *bytes.Reader, size int64) ([]byte, error) {
+	if size < 0 || size > int64(reader.Len()) {
+		return nil, corrupt("the file is truncated")
+	}
+	value := make([]byte, size)
+	return value, read(reader, value)
 }
 
 func corrupt(reason string) error {

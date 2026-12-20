@@ -6,6 +6,7 @@
 package kdbxfile
 
 import (
+	"bytes"
 	"crypto/rand"
 	"fmt"
 	"io"
@@ -48,12 +49,23 @@ func Open(path string, creds *gkp.DBCredentials) (*gkp.Database, error) {
 	return Decode(file, creds)
 }
 
-// Decode reads a database from r and unlocks its protected values.
+// Decode reads a database from r and unlocks its protected values. It
+// checks the limits of the key derivation before it uses the key.
 func Decode(reader io.Reader, creds *gkp.DBCredentials) (*gkp.Database, error) {
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	if err := Check(data); err != nil {
+		return nil, err
+	}
 	db := gkp.NewDatabase()
 	db.Credentials = creds
-	if err := gkp.NewDecoder(reader).Decode(db); err != nil {
+	if err := gkp.NewDecoder(bytes.NewReader(data)).Decode(db); err != nil {
 		return nil, fmt.Errorf("kdbx: decode: %w", err)
+	}
+	if err := checkHeaderHash(db); err != nil {
+		return nil, err
 	}
 	if err := db.UnlockProtectedEntries(); err != nil {
 		return nil, fmt.Errorf("kdbx: unlock: %w", err)

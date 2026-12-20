@@ -9,9 +9,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 
 	"github.com/403-html/keerelay/core/vault"
 )
+
+// deviceID is the format of a device ID. The ID goes to the terminal and
+// to the credential store, so it must not have other characters.
+var deviceID = regexp.MustCompile(`^[0-9a-f]{1,64}$`)
 
 // Latest returns the latest revision, or vault.ErrNotFound if the vault
 // is empty.
@@ -55,6 +60,9 @@ func (client *Client) Download(ctx context.Context, number uint64) ([]byte, erro
 
 // Upload sends a new revision with its preconditions and its digest.
 func (client *Client) Upload(ctx context.Context, upload vault.Upload) (vault.Revision, error) {
+	if len(upload.Data) > maxDatabase {
+		return vault.Revision{}, ErrTooLarge
+	}
 	header := map[string]string{
 		"Content-Digest": upload.Digest, "Content-Type": "application/octet-stream",
 	}
@@ -99,16 +107,16 @@ func (client *Client) Register(ctx context.Context, adminToken, name string) (va
 	err = client.json(ctx, call{
 		method: http.MethodPost, path: "/v1/devices", token: adminToken, body: body,
 	}, &device)
-	if err == nil && (device.DeviceID == "" || device.Token == "") {
+	if err == nil && (!deviceID.MatchString(device.DeviceID) || device.Token == "") {
 		err = ErrResponse
 	}
 	return device.Device, device.Token, err
 }
 
 // Revoke revokes a device with the admin token.
-func (client *Client) Revoke(ctx context.Context, adminToken, deviceID string) error {
+func (client *Client) Revoke(ctx context.Context, adminToken, device string) error {
 	return client.json(ctx, call{
-		method: http.MethodDelete, path: "/v1/devices/" + url.PathEscape(deviceID), token: adminToken,
+		method: http.MethodDelete, path: "/v1/devices/" + url.PathEscape(device), token: adminToken,
 	}, nil)
 }
 
@@ -116,7 +124,7 @@ func (client *Client) Revoke(ctx context.Context, adminToken, deviceID string) e
 func (client *Client) Self(ctx context.Context, token string) (vault.Device, error) {
 	var device vault.Device
 	err := client.json(ctx, call{method: http.MethodGet, path: "/v1/device", token: token}, &device)
-	if err == nil && device.DeviceID == "" {
+	if err == nil && !deviceID.MatchString(device.DeviceID) {
 		err = ErrResponse
 	}
 	return device, err

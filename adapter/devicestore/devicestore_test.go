@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 
@@ -44,7 +45,7 @@ func TestStateAndSnapshots(t *testing.T) {
 	}
 	loaded, err := store.Load()
 	must(t, err)
-	if loaded != state {
+	if !reflect.DeepEqual(loaded, state) {
 		t.Fatalf("state %+v, want %+v", loaded, state)
 	}
 	must(t, store.Delete())
@@ -95,5 +96,22 @@ func TestConfig(t *testing.T) {
 		if _, err := store.LoadConfig(); (err == nil) != valid {
 			t.Errorf("config %q: error %v", text, err)
 		}
+	}
+}
+
+func TestCheckDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no such mode")
+	}
+	store := Store{Dir: t.TempDir()}
+	for mode, good := range map[os.FileMode]bool{0o700: true, 0o755: true, 0o770: false, 0o702: false} {
+		must(t, os.Chmod(store.Dir, mode))
+		if err := store.CheckDir(); (err == nil) != good {
+			t.Errorf("error %v for the mode %v", err, mode)
+		}
+	}
+	store.Dir = filepath.Join(store.Dir, "missing")
+	if err := store.CheckDir(); err == nil {
+		t.Error("a missing directory is good")
 	}
 }

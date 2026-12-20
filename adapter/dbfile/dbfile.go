@@ -25,6 +25,8 @@ const (
 	backupExt  = ".kdbx"
 	timeFormat = "20060102T150405.000000000Z"
 	maxBackups = 10
+	maxDays    = 30
+	dayLength  = len("20060102")
 	dirMode    = 0o700
 )
 
@@ -113,7 +115,7 @@ func copyMode(path string, tmp *os.File) error {
 	return os.Chmod(tmp.Name(), info.Mode().Perm())
 }
 
-// backup stores the old database and deletes the oldest backups.
+// backup stores the old database and deletes old backups.
 func (store Store) backup(data []byte, sha string) error {
 	if err := os.MkdirAll(store.Backups, dirMode); err != nil {
 		return err
@@ -137,18 +139,35 @@ func (store Store) prune() error {
 	var names []string
 	for _, entry := range entries {
 		// The name of a temporary file starts with a dot.
-		if strings.HasSuffix(entry.Name(), backupExt) && !strings.HasPrefix(entry.Name(), ".") {
+		if strings.HasSuffix(entry.Name(), backupExt) && len(entry.Name()) > dayLength &&
+			!strings.HasPrefix(entry.Name(), ".") {
 			names = append(names, entry.Name())
 		}
 	}
-	// The names start with the time, so the oldest backup is the first.
-	slices.Sort(names)
-	for _, name := range names[:max(0, len(names)-maxBackups)] {
+	for _, name := range expired(names) {
 		if err := os.Remove(filepath.Join(store.Backups, name)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// expired returns the backups to delete. It keeps the last backups, and
+// the first backup of each day. Many bad revisions in a short time then
+// cannot push out the good backups. The names start with the time.
+func expired(names []string) []string {
+	slices.Sort(names)
+	var first, rest []string
+	day := ""
+	for _, name := range names[:max(0, len(names)-maxBackups)] {
+		if name[:dayLength] == day {
+			rest = append(rest, name)
+			continue
+		}
+		day = name[:dayLength]
+		first = append(first, name)
+	}
+	return append(rest, first[:max(0, len(first)-maxDays)]...)
 }
 
 func writer(data []byte) func(io.Writer) error {
