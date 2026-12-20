@@ -40,7 +40,7 @@ func TestLockNeedsADirectory(t *testing.T) {
 		t.Fatal("Lock() under a file did not fail")
 	}
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, lockName), dirMode); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, ".lock"), dirMode); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Lock(dir); err == nil {

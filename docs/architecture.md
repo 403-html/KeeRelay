@@ -10,15 +10,23 @@ user interfaces. Adapters connect the domain to the outside world.
 | --- | --- | --- |
 | `core/merge` | Domain | The three-way merge, the merge rules and the report data. |
 | `core/vault` | Domain | Revisions, devices, ETags, preconditions and digests of the server. |
+| `core/replica` | Domain | The sync decision, the sync state and the conflicts of a device. |
 | `core/retention` | Domain | The GFS retention policy. Selects the revisions to delete. |
 | `app` | Use cases | `Service.MergeFiles` and the ports `Vaults` and `Reports`. |
 | `app/relay` | Use cases | The server use cases and the ports `Revisions`, `Devices` and `Events`. |
-| `adapter/kdbxfile` | Adapter | `.kdbx` files on disk, with gokeepasslib. Implements `Vaults`. |
+| `app/client` | Use cases | The client use cases and the ports `Remote`, `Files`, `States`, `Databases`, `Tokens`, `Devices` and `Registrar`. |
+| `adapter/kdbxfile` | Adapter | `.kdbx` files, with gokeepasslib. Implements `Vaults` and `Databases`. |
 | `adapter/reportfile` | Adapter | JSON report files. Implements `Reports`. |
 | `adapter/atomicfile` | Adapter | Atomic writes. Refuses an output that is an input. |
 | `adapter/fsstore` | Adapter | Revisions and devices in a directory. Implements `Revisions` and `Devices`. |
+| `adapter/filelock` | Adapter | A lock, so that only one process uses a directory. |
+| `adapter/dbfile` | Adapter | The local database and its backups. Implements `Files`. |
+| `adapter/devicestore` | Adapter | The state, the configuration and the snapshots. Implements `States` and `Devices`. |
+| `adapter/tokenstore` | Adapter | The credential store of the operating system. Implements `Tokens`. |
+| `adapter/httpclient` | Adapter | The client of the REST API. Implements `Remote` and `Registrar`. |
 | `adapter/httpapi` | Driving adapter | The REST API and the event hub. The hub implements `Events`. |
 | `cmd/keerelay-merge` | Driving adapter | The command line. Connects the adapters to the service. |
+| `cmd/keerelay` | Driving adapter | The sync client. Connects the adapters to the client use cases. |
 | `cmd/keerelay-server` | Driving adapter | The server. Reads the configuration and connects the adapters. |
 
 ## Dependency rule
@@ -33,8 +41,8 @@ cmd  ->  adapter  ->  core
 - `core` imports no other KeeRelay package. It does no I/O.
 - `app` imports `core`. It reaches files only through its ports.
 - `adapter` imports `core`. It does not call the use cases.
-- `cmd` builds the adapters and gives them to `app.Service` and
-  `relay.Service`.
+- `cmd` builds the adapters and gives them to `app.Service`,
+  `relay.Service` and `client.Service`.
 - `adapter/httpapi` must not import `app`. It defines its own port,
   `httpapi.Vault`, and `relay.Service` implements it.
 
@@ -56,11 +64,14 @@ not use the encoder, the decoder or the files of gokeepasslib. Only
   file adapters on test databases in a temporary directory.
 - `cmd/keerelay-server` has the end-to-end tests of the server. They
   call the HTTP handler with the real adapters, without a network.
+- `app/client` has the sync tests. Two devices use the real adapters and
+  the real server use cases. The tests inject failures and crashes.
+- `cmd/keerelay` has the end-to-end tests of the client and the server.
 - `core/merge` has tests with databases in memory, without adapters.
 - Each adapter has tests for its own behavior.
 - Tests do not use the network.
 
 ## Next milestones
 
-The daemon and the tray client add new adapters, for example an HTTP
-client for the server. The merge rules in `core` stay the same.
+The daemon and the tray client call the use cases in `app/client`. The
+rules in `core` stay the same.

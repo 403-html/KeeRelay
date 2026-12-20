@@ -90,9 +90,13 @@ func (merger *merger) parseChoices() error {
 	return nil
 }
 
+// checkChoicesUsed refuses a choice without a conflict. A choice for one
+// group can end the conflict of another group, for example in a loop of
+// moves. So a conflict of the plan without choices is also valid.
 func (merger *merger) checkChoicesUsed() error {
+	possible := conflictsOf(merger.trees)
 	for id := range merger.choices {
-		if !merger.used[id] {
+		if !merger.used[id] && !possible[id] {
 			return fmt.Errorf("%w: no conflict for %s", ErrResolve, hexID(id))
 		}
 	}
@@ -100,6 +104,21 @@ func (merger *merger) checkChoicesUsed() error {
 		return fmt.Errorf("%w: no conflict for meta", ErrResolve)
 	}
 	return nil
+}
+
+// conflictsOf returns the objects with a conflict if there are no choices.
+func conflictsOf(trees [3]*tree) map[uuid]bool {
+	first := &merger{trees: trees}
+	first.plan()
+	found := map[uuid]bool{}
+	for _, decisions := range []map[uuid]decision{first.entries, first.groups} {
+		for id, decision := range decisions {
+			if decision.conflict != nil {
+				found[id] = true
+			}
+		}
+	}
+	return found
 }
 
 func (merger *merger) now() time.Time {
