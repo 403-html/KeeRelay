@@ -2,6 +2,8 @@ module github.com/403-html/keerelay
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/tobischo/gokeepasslib/v3 v3.7.1
