@@ -29,6 +29,9 @@ const (
 	requestTimeout = 10 * time.Minute
 	headerTimeout  = 2 * time.Minute
 	dialTimeout    = 15 * time.Second
+	idleTimeout    = 90 * time.Second
+	pingDelay      = 30 * time.Second
+	pingTimeout    = 15 * time.Second
 	maxJSON        = 16 << 20
 	maxDatabase    = 256 << 20
 	maxErrorText   = 200
@@ -48,6 +51,8 @@ type Client struct {
 	base  string
 	token string
 	http  *http.Client
+	// silence is the longest time without data on the event stream.
+	silence time.Duration
 }
 
 // NewTransport returns a transport that validates certificates. caPEM
@@ -70,6 +75,9 @@ func NewTransport(caPEM []byte) (*http.Transport, error) {
 		TLSClientConfig:       conf,
 		ForceAttemptHTTP2:     true,
 		ResponseHeaderTimeout: headerTimeout,
+		IdleConnTimeout:       idleTimeout,
+		// Find a dead connection, for example after the device slept.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: pingDelay, PingTimeout: pingTimeout},
 	}, nil
 }
 
@@ -80,7 +88,7 @@ func New(server, token string, transport http.RoundTripper) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{base: base, token: token, http: &http.Client{
+	return &Client{base: base, token: token, silence: streamSilence, http: &http.Client{
 		Transport: transport, Timeout: requestTimeout,
 		// A redirect could send the token or the database elsewhere.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

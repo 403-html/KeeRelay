@@ -11,8 +11,10 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/status"
 	"github.com/403-html/keerelay/core/vault"
 )
 
@@ -113,5 +115,19 @@ func TestCheckDir(t *testing.T) {
 	store.Dir = filepath.Join(store.Dir, "missing")
 	if err := store.CheckDir(); err == nil {
 		t.Error("a missing directory is good")
+	}
+}
+
+func TestReport(t *testing.T) {
+	store := Store{Dir: t.TempDir()}
+	if report, err := store.LoadReport(); err != nil || report != (status.Report{}) {
+		t.Fatalf("report %+v, %v, want an empty report", report, err)
+	}
+	want := status.Report{State: status.Offline, Paused: true, Checked: time.Unix(5, 0).UTC()}
+	if err := store.SaveReport(want); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := store.LoadReport(); err != nil || report != want {
+		t.Fatalf("report %+v, %v, want %+v", report, err, want)
 	}
 }
