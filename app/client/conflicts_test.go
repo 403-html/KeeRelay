@@ -310,3 +310,13 @@ func TestBothChangeTheKey(t *testing.T) {
 	}}
 	home.syncErr(replica.ErrKeys)
 }
+
+// TestNotShown needs versions that the user really got.
+func TestNotShown(t *testing.T) {
+	home, _ := diverge(t)
+	home.sync()
+	wantErr(t, home.service.ShowConflicts(func([]merge.Comparison) error { return errBroken }), errBroken)
+	if home.state().Conflict.Shown {
+		t.Error("the conflict counts as shown")
+	}
+}

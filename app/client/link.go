@@ -15,7 +15,8 @@ import (
 
 // Setup links the local database to the vault and syncs it. It uploads
 // the first revision, links a copy of a revision or downloads the vault.
-func (service Service) Setup(ctx context.Context) (Result, error) {
+// The options are for the sync.
+func (service Service) Setup(ctx context.Context, opts Options) (Result, error) {
 	state, err := service.States.Load()
 	linked := err == nil
 	if !linked && !errors.Is(err, replica.ErrNotLinked) {
@@ -31,7 +32,7 @@ func (service Service) Setup(ctx context.Context) (Result, error) {
 		if service.otherFile(state) {
 			return Result{}, replica.ErrOtherFile
 		}
-		return service.replaceMissing(ctx, state)
+		return service.replaceMissing(ctx, state, opts)
 	}
 	if err != nil {
 		return Result{}, err
@@ -41,7 +42,7 @@ func (service Service) Setup(ctx context.Context) (Result, error) {
 			return Result{}, err
 		}
 	}
-	return service.Sync(ctx, Options{})
+	return service.Sync(ctx, opts)
 }
 
 // checkVault accepts a new server address only if the server has the
@@ -73,9 +74,9 @@ func (service Service) otherFile(state replica.State) bool {
 
 // replaceMissing makes the local file. A linked file comes back as it was
 // at the last sync. The sync then checks the new revisions as always.
-func (service Service) replaceMissing(ctx context.Context, state replica.State) (Result, error) {
+func (service Service) replaceMissing(ctx context.Context, state replica.State, opts Options) (Result, error) {
 	if state.Last() == "" {
-		return service.download(ctx)
+		return service.download(ctx, opts)
 	}
 	data, err := service.baseData(ctx, state)
 	if err != nil {
@@ -84,7 +85,7 @@ func (service Service) replaceMissing(ctx context.Context, state replica.State) 
 	if err := service.Files.Create(service.Database, data); err != nil {
 		return Result{}, err
 	}
-	result, err := service.Sync(ctx, Options{})
+	result, err := service.Sync(ctx, opts)
 	result.Operations = slices.Insert(result.Operations, 0, replica.Restore)
 	return result, err
 }
@@ -111,7 +112,7 @@ func (service Service) link(ctx context.Context, data []byte) error {
 
 // download writes the latest revision to a new file. It never replaces
 // a file.
-func (service Service) download(ctx context.Context) (Result, error) {
+func (service Service) download(ctx context.Context, opts Options) (Result, error) {
 	latest, err := service.Remote.Latest(ctx)
 	if errors.Is(err, vault.ErrNotFound) {
 		return Result{}, fmt.Errorf("the vault is empty and there is no file to upload: %s", service.Database)
@@ -130,7 +131,7 @@ func (service Service) download(ctx context.Context) (Result, error) {
 	if err := service.saveLink(base, data, base.SHA256); err != nil {
 		return Result{}, err
 	}
-	result, err := service.Sync(ctx, Options{})
+	result, err := service.Sync(ctx, opts)
 	result.Operations = slices.Insert(result.Operations, 0, replica.Download)
 	return result, err
 }

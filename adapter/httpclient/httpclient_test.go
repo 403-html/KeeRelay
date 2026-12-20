@@ -251,3 +251,15 @@ func TestSizeLimits(t *testing.T) {
 		t.Errorf("error %v for a large upload", err)
 	}
 }
+
+// TestDeviceList refuses an ID that can change a dialog or a terminal.
+func TestDeviceList(t *testing.T) {
+	for id, want := range map[string]error{"ab12": nil, "--text=evil": ErrResponse, `ab\u001b`: ErrResponse, "": ErrResponse} {
+		client := newClient(t, func(writer http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(writer, `{"devices":[{"id":"ab"},{"id":"`+id+`"}]}`)
+		})
+		if devices, err := client.Devices(context.Background(), "admin"); !errors.Is(err, want) || err == nil && len(devices) != 2 {
+			t.Errorf("ID %q: %+v, %v", id, devices, err)
+		}
+	}
+}

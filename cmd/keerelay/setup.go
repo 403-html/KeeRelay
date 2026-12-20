@@ -38,7 +38,7 @@ func (program *program) init(ctx context.Context, flags *flag.FlagSet, args []st
 	if err != nil {
 		return err
 	}
-	result, err := service.Setup(ctx)
+	result, err := service.Setup(ctx, client.Options{})
 	if err != nil {
 		return err
 	}
@@ -90,10 +90,16 @@ func (program *program) config() (replica.Config, error) {
 	if err != nil {
 		return config, err
 	}
+	return program.checked(config)
+}
+
+// checked returns settings with a checked address and absolute paths.
+func (program *program) checked(config replica.Config) (replica.Config, error) {
 	if config.Server == "" || config.Database == "" {
 		return config, fmt.Errorf("%s needs server and database. Run \"keerelay init -server <address> <file>\"",
 			program.store.ConfigPath())
 	}
+	var err error
 	if config.Server, err = httpclient.Address(config.Server); err != nil {
 		return config, err
 	}

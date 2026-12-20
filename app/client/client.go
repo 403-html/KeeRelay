@@ -23,6 +23,8 @@ type Remote interface {
 	Download(ctx context.Context, number uint64) ([]byte, error)
 	Upload(ctx context.Context, upload vault.Upload) (vault.Revision, error)
 	Acknowledge(ctx context.Context, number uint64) error
+	// Restore makes a new revision with the data of an old revision.
+	Restore(ctx context.Context, number uint64, pre vault.Preconditions) (vault.Revision, error)
 }
 
 // Files is the port for the local database file.

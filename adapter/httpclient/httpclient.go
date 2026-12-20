@@ -41,7 +41,7 @@ const (
 var (
 	ErrAddress  = errors.New("the server address must be an https URL without a path, or http on a loopback address")
 	ErrCA       = errors.New("the CA file has no PEM certificate")
-	ErrTLS      = errors.New("the TLS certificate of the server is not valid")
+	ErrTLS      = replica.ErrCertificate
 	ErrTooLarge = errors.New("the database is larger than 256 MiB")
 	ErrResponse = errors.New("the server sent an invalid response")
 )

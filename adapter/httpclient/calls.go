@@ -83,6 +83,19 @@ func (client *Client) Upload(ctx context.Context, upload vault.Upload) (vault.Re
 	return rev, checkRevision(rev)
 }
 
+// Restore copies the data of an old revision to a new revision.
+func (client *Client) Restore(ctx context.Context, number uint64, pre vault.Preconditions) (vault.Revision, error) {
+	var rev vault.Revision
+	err := client.json(ctx, call{
+		method: http.MethodPost, path: fmt.Sprintf("/v1/revisions/%d/restore", number),
+		token: client.token, header: map[string]string{"If-Match": pre.IfMatch},
+	}, &rev)
+	if err != nil {
+		return vault.Revision{}, err
+	}
+	return rev, checkRevision(rev)
+}
+
 // Acknowledge records the merge base of this device on the server.
 func (client *Client) Acknowledge(ctx context.Context, number uint64) error {
 	body, err := json.Marshal(map[string]uint64{"revision": number})
@@ -111,6 +124,23 @@ func (client *Client) Register(ctx context.Context, adminToken, name string) (va
 		err = ErrResponse
 	}
 	return device.Device, device.Token, err
+}
+
+// Devices returns all devices with the admin token.
+func (client *Client) Devices(ctx context.Context, adminToken string) ([]vault.Device, error) {
+	var body struct {
+		Devices []vault.Device `json:"devices"`
+	}
+	err := client.json(ctx, call{method: http.MethodGet, path: "/v1/devices", token: adminToken}, &body)
+	if err != nil {
+		return nil, err
+	}
+	for _, device := range body.Devices {
+		if !deviceID.MatchString(device.DeviceID) {
+			return nil, fmt.Errorf("%w: bad device ID", ErrResponse)
+		}
+	}
+	return body.Devices, nil
 }
 
 // Revoke revokes a device with the admin token.

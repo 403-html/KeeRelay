@@ -143,9 +143,11 @@ func TestAccidentalUpload(t *testing.T) {
 // TestSmallerLimit uploads a file with exactly half of the size.
 func TestSmallerLimit(t *testing.T) {
 	home, _ := pair(t)
-	size := len(home.bytes())
 	home.service.Databases = anyFile{home.service.Databases}
-	half := bytes.Repeat([]byte("x"), (size+1)/2)
+	// A real database has an odd size in some runs.
+	half := bytes.Repeat([]byte("x"), 100)
+	home.write(bytes.Repeat([]byte("y"), 200))
+	home.sync()
 	home.write(half[1:])
 	wantErr(t, home.background(), replica.ErrSmaller)
 	home.write(half)
@@ -343,5 +345,7 @@ func TestExpensiveFile(t *testing.T) {
 	home.unlocked = false
 	must(t, home.background())
 	travel.release(1)
+	// The user started this sync, so the cost does not matter.
+	home.unlocked = true
 	wantOps(t, home.sync(), replica.Download)
 }

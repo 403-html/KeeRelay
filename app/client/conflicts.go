@@ -16,30 +16,41 @@ import (
 // has decrypted content, so the caller must only show it to the user.
 // After that, Resolve accepts choices for these conflicts.
 func (service Service) Conflicts() ([]merge.Comparison, error) {
+	var result []merge.Comparison
+	err := service.ShowConflicts(func(items []merge.Comparison) error { result = items; return nil })
+	return result, err
+}
+
+// ShowConflicts gives both versions of each conflict to show. The user can
+// select a version only if show returns no error.
+func (service Service) ShowConflicts(show func(items []merge.Comparison) error) error {
 	state, data, err := service.conflict()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	base, err := service.States.Snapshot(state.Base.SHA256)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	remote, err := service.States.Snapshot(state.Conflict.Remote.SHA256)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	dbs, err := service.open(data, base, remote, state.Base, state.Conflict.Remote)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	comparisons, err := merge.Compare(dbs.base, dbs.local, dbs.remote, state.Conflict.Items)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	if err := show(comparisons); err != nil {
+		return err
 	}
 	conflict := *state.Conflict
 	conflict.Shown = true
 	state.Conflict = &conflict
-	return comparisons, service.States.Save(state)
+	return service.States.Save(state)
 }
 
 // Resolve stores choices for conflicts. It returns the conflict with all
