@@ -157,7 +157,7 @@ func newDevice(t *testing.T, server *relay.Service, name string) *device {
 func (dev *device) restart() {
 	dev.asked = nil
 	dev.service = client.Service{
-		Database: dev.path, Server: "https://one",
+		Database: dev.path, Server: "https://one", DeviceID: dev.remote.device,
 		Remote: dev.remote, States: dev.store,
 		Files:     dbfile.Store{Backups: filepath.Join(dev.dir, "backups")},
 		Databases: &kdbxfile.Unlocker{Ask: dev.ask},
@@ -168,12 +168,12 @@ func (dev *device) restart() {
 	}
 }
 
-func (dev *device) ask(label string, attempt int) (*gkp.DBCredentials, error) {
+func (dev *device) ask(label string, attempt int) ([]*gkp.DBCredentials, error) {
 	if attempt > 0 {
 		return nil, replica.ErrCredentials
 	}
 	dev.asked = append(dev.asked, label)
-	return gkp.NewPasswordCredentials(dev.password), nil
+	return []*gkp.DBCredentials{gkp.NewPasswordCredentials(dev.password)}, nil
 }
 
 func (dev *device) setup() client.Result {

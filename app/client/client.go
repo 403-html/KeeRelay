@@ -66,6 +66,8 @@ type Service struct {
 	Database string
 	// Server is the address of the server.
 	Server string
+	// DeviceID is the ID of this device on the server.
+	DeviceID string
 
 	Remote    Remote
 	Files     Files

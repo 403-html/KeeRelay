@@ -301,8 +301,8 @@ func TestBothChangeTheKey(t *testing.T) {
 		dev.password = key
 	}
 	travel.sync()
-	home.service.Databases = &kdbxfile.Unlocker{Ask: func(label string, _ int) (*gkp.DBCredentials, error) {
-		return gkp.NewPasswordCredentials(keys[label]), nil
+	home.service.Databases = &kdbxfile.Unlocker{Ask: func(label string, _ int) ([]*gkp.DBCredentials, error) {
+		return []*gkp.DBCredentials{gkp.NewPasswordCredentials(keys[label])}, nil
 	}}
 	home.syncErr(replica.ErrKeys)
 }

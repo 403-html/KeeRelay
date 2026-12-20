@@ -32,7 +32,7 @@ func (run *syncRun) merge(ctx context.Context, src sources) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	baseData, err := run.baseData(ctx)
+	baseData, err := run.service.baseData(ctx, run.state)
 	if err != nil {
 		return false, err
 	}
@@ -53,7 +53,7 @@ func (run *syncRun) merge(ctx context.Context, src sources) (bool, error) {
 // mergeVersions merges with the choices of the user. A choice without a
 // conflict is not valid, so all choices are dropped then.
 func (run *syncRun) mergeVersions(dbs versions) (*merge.Result, error) {
-	key, err := masterKey(dbs)
+	key, err := masterKey(dbs, run.opts.AcceptKey)
 	if err != nil {
 		return nil, err
 	}
@@ -134,12 +134,12 @@ func (run *syncRun) remoteData(ctx context.Context, remote replica.Synced) ([]by
 
 // baseData returns the common ancestor. If the snapshot is damaged, the
 // server possibly still has the revision.
-func (run *syncRun) baseData(ctx context.Context) ([]byte, error) {
-	data, err := run.service.States.Snapshot(run.state.Base.SHA256)
+func (service Service) baseData(ctx context.Context, state replica.State) ([]byte, error) {
+	data, err := service.States.Snapshot(state.Last())
 	if !errors.Is(err, replica.ErrBaseLost) {
 		return data, err
 	}
-	data, err = run.service.fetch(ctx, run.state.Base)
+	data, err = service.fetch(ctx, state.Base)
 	if errors.Is(err, vault.ErrNotFound) {
 		return nil, replica.ErrBaseLost
 	}
@@ -169,16 +169,19 @@ func (service Service) open(localData, baseData, remoteData []byte, base, remote
 }
 
 // masterKey returns the master key for the merged database. A key that
-// one side changed wins, like any other change.
-func masterKey(dbs versions) (*gkp.DBCredentials, error) {
+// one side changed wins. The user must accept a key of the remote side,
+// because a server could send a file with an old, unsafe key.
+func masterKey(dbs versions, accept bool) (*gkp.DBCredentials, error) {
 	base, local, remote := dbs.base.Credentials, dbs.local.Credentials, dbs.remote.Credentials
 	switch {
 	case sameKey(local, remote), sameKey(base, remote):
 		return local, nil
-	case sameKey(base, local):
-		return remote, nil
+	case !sameKey(base, local):
+		return nil, replica.ErrKeys
+	case !accept:
+		return nil, replica.ErrNewKey
 	}
-	return nil, replica.ErrKeys
+	return remote, nil
 }
 
 func sameKey(left, right *gkp.DBCredentials) bool {

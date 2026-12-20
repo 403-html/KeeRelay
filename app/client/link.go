@@ -31,7 +31,7 @@ func (service Service) Setup(ctx context.Context) (Result, error) {
 		if service.otherFile(state) {
 			return Result{}, replica.ErrOtherFile
 		}
-		return service.download(ctx)
+		return service.replaceMissing(ctx, state)
 	}
 	if err != nil {
 		return Result{}, err
@@ -71,6 +71,24 @@ func (service Service) otherFile(state replica.State) bool {
 	return !errors.Is(err, replica.ErrMissing)
 }
 
+// replaceMissing makes the local file. A linked file comes back as it was
+// at the last sync. The sync then checks the new revisions as always.
+func (service Service) replaceMissing(ctx context.Context, state replica.State) (Result, error) {
+	if state.Last() == "" {
+		return service.download(ctx)
+	}
+	data, err := service.baseData(ctx, state)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := service.Files.Create(service.Database, data); err != nil {
+		return Result{}, err
+	}
+	result, err := service.Sync(ctx, Options{})
+	result.Operations = slices.Insert(result.Operations, 0, replica.Restore)
+	return result, err
+}
+
 // link finds the revision that the local database is a copy of. That
 // revision is the common ancestor, also if it is not the latest.
 func (service Service) link(ctx context.Context, data []byte) error {
@@ -92,7 +110,7 @@ func (service Service) link(ctx context.Context, data []byte) error {
 }
 
 // download writes the latest revision to a new file. It never replaces
-// a file. It also restores a linked file that is gone.
+// a file.
 func (service Service) download(ctx context.Context) (Result, error) {
 	latest, err := service.Remote.Latest(ctx)
 	if errors.Is(err, vault.ErrNotFound) {
@@ -118,9 +136,13 @@ func (service Service) download(ctx context.Context) (Result, error) {
 }
 
 func (service Service) newState(base replica.Synced) replica.State {
-	return replica.State{
-		Version: replica.StateVersion, Server: service.Server, Database: service.Database, Base: base,
+	state := replica.State{
+		Version: replica.StateVersion, Server: service.Server, Database: service.Database,
 	}
+	if base.Revision == 0 {
+		return state
+	}
+	return state.Advance(base)
 }
 
 func (service Service) saveLink(base replica.Synced, data []byte) error {

@@ -6,6 +6,7 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -26,6 +27,11 @@ type Options struct {
 	// DryRun computes the next operation. It changes nothing on the
 	// device and nothing on the server.
 	DryRun bool
+	// AcceptRevision is the number of a revision with old data that the
+	// user accepts, for example after a restore on the server.
+	AcceptRevision uint64
+	// AcceptKey accepts a master key that another device changed.
+	AcceptKey bool
 }
 
 // Result is the outcome of a sync. It has no database content.
@@ -51,10 +57,10 @@ func (service Service) Sync(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if state, err = service.checkPath(state); err != nil {
+	run := &syncRun{service: service, opts: opts, state: state}
+	if err := run.checkPath(); err != nil {
 		return Result{}, err
 	}
-	run := &syncRun{service: service, opts: opts, state: state}
 	delay := firstDelay
 	var last error
 	for range maxSteps {
@@ -83,19 +89,53 @@ func (service Service) Sync(ctx context.Context, opts Options) (Result, error) {
 
 // checkPath accepts a new path only for the same database. Otherwise the
 // sync would upload another database as a change of this one.
-func (service Service) checkPath(state replica.State) (replica.State, error) {
-	if state.Server != service.Server {
-		return state, replica.ErrServerChanged
+func (run *syncRun) checkPath() error {
+	if run.state.Server != run.service.Server {
+		return replica.ErrServerChanged
 	}
-	data, err := service.Files.Read(service.Database)
+	if run.state.Database == run.service.Database {
+		return nil
+	}
+	data, err := run.service.Files.Read(run.service.Database)
 	if err != nil {
-		return state, err
+		return err
 	}
-	if service.otherFile(state) && vault.Sum(data) != state.Base.SHA256 {
-		return state, replica.ErrOtherFile
+	if err := run.service.checkSame(run.state, data); err != nil {
+		return err
 	}
-	state.Database = service.Database
-	return state, nil
+	run.state.Database = run.service.Database
+	return run.save()
+}
+
+// checkSame makes sure that a file at a new path is the linked database.
+// For a changed file, it must decrypt the file and the common ancestor.
+func (service Service) checkSame(state replica.State, data []byte) error {
+	last := state.Last()
+	if last == "" || vault.Sum(data) == last {
+		return nil
+	}
+	if service.otherFile(state) {
+		return replica.ErrOtherFile
+	}
+	old, err := service.States.Snapshot(last)
+	if err != nil {
+		return err
+	}
+	if err := service.Databases.Check(data); err != nil {
+		return err
+	}
+	moved, err := service.Databases.Open("database at the new path", data)
+	if err != nil {
+		return err
+	}
+	base, err := service.Databases.Open("database of the last sync", old)
+	if err != nil {
+		return err
+	}
+	if !merge.Related(moved, base) {
+		return replica.ErrOtherFile
+	}
+	return nil
 }
 
 func retryable(err error) bool {
@@ -134,6 +174,9 @@ func (run *syncRun) step(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	run.dropOldConflict(src)
+	if err := run.checkOldData(operation, src.latest); err != nil {
+		return false, err
+	}
 	switch operation {
 	case replica.Adopt:
 		return true, run.advance(replica.SyncedOf(src.latest), src.data)
@@ -173,6 +216,20 @@ func (run *syncRun) recover(ctx context.Context, src sources) error {
 	}
 	run.state = run.state.Recover(src.sum, revs)
 	return run.save()
+}
+
+// checkOldData stops before the sync goes back to data that the device had
+// before. A server can do that after a restore or in an attack.
+func (run *syncRun) checkOldData(operation replica.Operation, latest vault.Revision) error {
+	if operation != replica.Download && operation != replica.Merge || !run.state.HasSeen(latest.SHA256) {
+		return nil
+	}
+	if run.opts.AcceptRevision != latest.Number {
+		return fmt.Errorf("revision %d: %w. If you restored it on purpose, run sync -accept-revision %d",
+			latest.Number, replica.ErrOldData, latest.Number)
+	}
+	run.state = run.state.Forget(latest.SHA256)
+	return nil
 }
 
 func (run *syncRun) dropOldConflict(src sources) {
@@ -279,13 +336,14 @@ func (run *syncRun) finish(ctx context.Context) (Result, error) {
 	run.result.Base = run.state.Base
 	run.result.Conflict = run.state.Conflict
 	base := run.state.Base.Revision
-	if run.opts.DryRun || base == run.state.Acknowledged {
+	acknowledged := base == run.state.Acknowledged && run.service.DeviceID == run.state.AckDevice
+	if run.opts.DryRun || acknowledged {
 		return run.result, nil
 	}
 	if err := run.service.Remote.Acknowledge(ctx, base); err != nil {
 		run.result.AckError = err
 		return run.result, nil
 	}
-	run.state.Acknowledged = base
+	run.state.Acknowledged, run.state.AckDevice = base, run.service.DeviceID
 	return run.result, run.save()
 }

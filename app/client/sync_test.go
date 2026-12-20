@@ -333,15 +333,21 @@ func TestMasterKeyChange(t *testing.T) {
 	rekey(travel, newPassword)
 	travel.sync()
 	home.edit(add("shop"))
-	home.service.Databases = &kdbxfile.Unlocker{Ask: func(label string, _ int) (*gkp.DBCredentials, error) {
-		if label == "remote revision 2" {
-			return gkp.NewPasswordCredentials(newPassword), nil
-		}
-		return gkp.NewPasswordCredentials(password), nil
-	}}
-	home.sync()
+	home.askBoth()
+	home.syncErr(replica.ErrNewKey)
+	_, err := home.service.Sync(context.Background(), client.Options{AcceptKey: true})
+	must(t, err)
 	home.password = newPassword
 	if home.field("shop", "Title") != "shop" {
 		t.Fatal("the merged database does not use the new key")
 	}
+}
+
+// askBoth makes the device answer with the old and the new password.
+func (dev *device) askBoth() {
+	dev.service.Databases = &kdbxfile.Unlocker{Ask: func(string, int) ([]*gkp.DBCredentials, error) {
+		return []*gkp.DBCredentials{
+			gkp.NewPasswordCredentials(password), gkp.NewPasswordCredentials(newPassword),
+		}, nil
+	}}
 }

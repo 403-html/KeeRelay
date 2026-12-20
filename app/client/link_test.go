@@ -69,11 +69,12 @@ func TestDownload(t *testing.T) {
 	home, travel := pair(t)
 	must(t, os.Remove(travel.path))
 	travel.syncErr(replica.ErrMissing)
-	wantOps(t, travel.setup(), replica.Download)
+	wantOps(t, travel.setup(), replica.Restore)
 	if vault.Sum(travel.bytes()) != vault.Sum(home.bytes()) {
 		t.Fatal("the setup did not restore the missing file")
 	}
 	must(t, os.Remove(travel.path))
+	must(t, travel.store.Delete())
 	travel.remote.corrupt = true
 	travel.setupErr(vault.ErrDigest)
 	travel.remote.corrupt = false
@@ -111,7 +112,7 @@ func TestNewPath(t *testing.T) {
 	must(t, os.Remove(old))
 	home.path = moved
 	home.restart()
-	wantOps(t, home.setup(), replica.Download)
+	wantOps(t, home.setup(), replica.Restore)
 }
 
 // TestNewServer checks that a new address must have the same vault.

@@ -20,28 +20,28 @@ type tokens struct {
 	getErr, setErr, dropErr error
 }
 
-func (tokens *tokens) Set(deviceID, token string) error {
+func (tokens *tokens) Set(device replica.Device, token string) error {
 	if tokens.setErr == nil {
-		tokens.items[deviceID] = token
+		tokens.items[device.Server+device.DeviceID] = token
 	}
 	return tokens.setErr
 }
 
-func (tokens *tokens) Get(deviceID string) (string, error) {
-	if token, ok := tokens.items[deviceID]; ok {
+func (tokens *tokens) Get(device replica.Device) (string, error) {
+	if token, ok := tokens.items[device.Server+device.DeviceID]; ok {
 		return token, tokens.getErr
 	}
 	return "", replica.ErrNoToken
 }
 
-func (tokens *tokens) Delete(deviceID string) error {
+func (tokens *tokens) Delete(device replica.Device) error {
 	if tokens.dropErr != nil {
 		return tokens.dropErr
 	}
-	if _, ok := tokens.items[deviceID]; !ok {
+	if _, ok := tokens.items[device.Server+device.DeviceID]; !ok {
 		return replica.ErrNoToken
 	}
-	delete(tokens.items, deviceID)
+	delete(tokens.items, device.Server+device.DeviceID)
 	return nil
 }
 
@@ -58,7 +58,10 @@ func (registrar registrar) Register(_ context.Context, admin, name string) (vaul
 	return registrar.server.Register(name)
 }
 
-func (registrar registrar) Revoke(_ context.Context, _, deviceID string) error {
+func (registrar registrar) Revoke(ctx context.Context, _, deviceID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return registrar.server.Revoke(deviceID)
 }
 
@@ -103,8 +106,9 @@ func TestEnroll(t *testing.T) {
 		t.Fatalf("devices %+v, want one revoked device", devices)
 	}
 	store.setErr = nil
-	device, err := account.Enroll(ctx, address, "laptop", "admin")
+	enrolled, err := account.Enroll(ctx, address, "laptop", "admin")
 	must(t, err)
+	device := enrolled.Device
 	saved, err := account.Devices.LoadDevice()
 	must(t, err)
 	if saved != device || saved.Name != "laptop" || saved.Server != address {
@@ -122,7 +126,7 @@ func TestEnroll(t *testing.T) {
 	for range 2 {
 		_, err = account.Enroll(ctx, address, "ignored", token)
 		must(t, err)
-		if len(store.items) != 1 || store.items[second.DeviceID] != token {
+		if len(store.items) != 1 || store.items[address+second.DeviceID] != token {
 			t.Fatal("the store does not have exactly the new token")
 		}
 	}
@@ -161,4 +165,59 @@ func TestForget(t *testing.T) {
 	must(t, err)
 	_, err = account.Devices.LoadDevice()
 	wantErr(t, err, replica.ErrNotConfigured)
+}
+
+// TestEnrollCleanup checks that an old token that stays in the store does
+// not end the new registration.
+func TestEnrollCleanup(t *testing.T) {
+	account, store, server := newAccount(t)
+	ctx := context.Background()
+	first, err := account.Enroll(ctx, address, "one", "admin")
+	must(t, err)
+	wantErr(t, first.CleanupError, nil)
+	store.dropErr = errBroken
+	second, err := account.Enroll(ctx, address, "two", "admin")
+	must(t, err)
+	wantErr(t, second.CleanupError, errBroken)
+	for _, registered := range server.Devices() {
+		if !registered.Active() {
+			t.Fatalf("device %s is revoked", registered.Name)
+		}
+	}
+	wantReady(t, account, address, true)
+}
+
+// TestEnrollOtherServer uses two servers with the same device ID.
+func TestEnrollOtherServer(t *testing.T) {
+	account, store, server := newAccount(t)
+	ctx := context.Background()
+	_, token, err := server.Register("one")
+	must(t, err)
+	_, err = account.Enroll(ctx, address, "", token)
+	must(t, err)
+	store.dropErr = errBroken
+	_, err = account.Enroll(ctx, "https://two", "", token)
+	must(t, err)
+	if len(store.items) != 2 {
+		t.Fatal("the second server replaced the token of the first server")
+	}
+	store.dropErr = nil
+	_, err = account.Enroll(ctx, address, "", token)
+	must(t, err)
+	if len(store.items) != 1 {
+		t.Fatal("the token of the old server stays")
+	}
+}
+
+// TestEnrollStopped stops the command before the token is stored.
+func TestEnrollStopped(t *testing.T) {
+	account, store, server := newAccount(t)
+	store.setErr = errBroken
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := account.Enroll(ctx, address, "one", "admin")
+	wantErr(t, err, errBroken)
+	if server.Devices()[0].Active() {
+		t.Fatal("the device without a token stays active")
+	}
 }
