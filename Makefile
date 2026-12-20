@@ -7,12 +7,20 @@ GREMLINS_VERSION := v0.9.2
 GREMLINS := $(BIN)/gremlins
 MUTATION_THRESHOLD := 100
 
-.PHONY: check vet tidy lint conventions test test-vendor mutation commits branch hooks build
+.PHONY: check vet tidy lint conventions test test-vendor mutation commits branch hooks build cross
 
-check: vet tidy lint conventions test test-vendor
+check: vet tidy lint conventions test test-vendor cross
 
 build:
 	go build ./...
+
+# Check that all code and tests compile for each client platform.
+CLIENT_PLATFORMS := linux windows darwin
+cross:
+	@for platform in $(CLIENT_PLATFORMS); do \
+		echo "cross: $$platform"; \
+		CGO_ENABLED=0 GOOS=$$platform go vet ./... || exit 1; \
+	done
 
 vet:
 	go vet ./...
@@ -41,7 +49,8 @@ $(GREMLINS):
 	GOBIN=$(BIN) go install github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION)
 
 # Packages with the merge rules, the sync rules and the sync use cases.
-MUTATION_PKGS := ./core/merge ./core/vault ./core/retention ./app/relay
+MUTATION_PKGS := ./core/merge ./core/vault ./core/retention ./core/replica \
+	./app/relay ./app/client
 
 # Mutation tests. They are slow, so check does not run them.
 mutation: $(GREMLINS)
