@@ -227,7 +227,7 @@ func (program *program) showComparison(comparison merge.Comparison, conflict rep
 	key := replica.KeyOf(comparison.Conflict)
 	program.printf("%s %s: %s  [%s]\n", comparison.Conflict.Object, key,
 		kindText[comparison.Conflict.Kind], choiceText(conflict, key))
-	program.printf("  local:  %s\n  remote: %s\n", versionText(comparison.Local), versionText(comparison.Remote))
+	program.printf("  local:  %s\n  remote: %s\n", versionText(comparison.Local, secrets), versionText(comparison.Remote, secrets))
 	for _, field := range comparison.Fields {
 		program.printf("  %s\n    local:  %s\n    remote: %s\n", quoteName(field.Name),
 			valueText(field.Local, secrets), valueText(field.Remote, secrets))
@@ -235,11 +235,11 @@ func (program *program) showComparison(comparison merge.Comparison, conflict rep
 	program.printf("\n")
 }
 
-func versionText(version merge.Version) string {
+func versionText(version merge.Version, secrets bool) string {
 	if !version.Exists {
 		return "deleted"
 	}
-	text := fmt.Sprintf("%q", version.Name)
+	text := valueText(merge.Value{Exists: true, Secret: version.SecretName, Text: version.Name}, secrets)
 	if version.Group != "" {
 		text += fmt.Sprintf(" in %q", version.Group)
 	}

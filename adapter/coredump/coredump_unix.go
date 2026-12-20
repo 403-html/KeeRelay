@@ -3,10 +3,12 @@
 
 //go:build !windows && !linux
 
-package main
+// Package coredump keeps the memory of a process out of core dumps.
+package coredump
 
 import "syscall"
 
-func disableCoreDumps() error {
+// Disable sets the size limit of a core dump to 0.
+func Disable() error {
 	return syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{})
 }

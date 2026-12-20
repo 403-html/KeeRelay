@@ -24,6 +24,21 @@ import (
 	"github.com/403-html/keerelay/core/vault"
 )
 
+// EnvDir is the environment variable for another directory.
+const EnvDir = "KEERELAY_CONFIG_DIR"
+
+// Find returns the configuration directory of the user.
+func Find(getenv func(string) string) (string, error) {
+	if dir := getenv(EnvDir); dir != "" {
+		return filepath.Abs(dir)
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "keerelay"), nil
+}
+
 // Names and permissions of the files in the directory.
 const (
 	configFile  = "config.yaml"

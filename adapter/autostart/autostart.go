@@ -15,14 +15,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/403-html/keerelay/adapter/atomicfile"
+	"github.com/403-html/keerelay/adapter/devicestore"
+	"github.com/403-html/keerelay/core/vault"
 )
 
-// dirMode is the mode of a new directory for the service file.
-const dirMode = 0o700
+const (
+	// dirMode is the mode of a new directory for the service file.
+	dirMode     = 0o700
+	serviceName = "keerelay"
+	// nameDigits is the length of the digest in a service name.
+	nameDigits = 8
+)
 
 // ErrPlatform means that the user must start the daemon in another way.
 var ErrPlatform = errors.New("this system has no supported service manager. See docs/daemon.md")
@@ -43,6 +51,24 @@ type Service struct {
 	Run func(ctx context.Context, name string, args ...string) error
 }
 
+// New returns the service for a configuration directory. A directory that
+// is not the default has its own service.
+func New(dir string, custom bool, program string) (Service, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Service{}, err
+	}
+	name := serviceName
+	if custom {
+		name += "-" + vault.Sum([]byte(dir))[:nameDigits]
+	}
+	// The service does not have the environment of this process.
+	return Service{
+		Name: name, Program: program, EnvName: devicestore.EnvDir, EnvValue: dir,
+		Home: home, System: runtime.GOOS, Run: Execute,
+	}, nil
+}
+
 // Execute runs a program. An error has the output of the program.
 func Execute(ctx context.Context, name string, args ...string) error {
 	output, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
@@ -59,17 +85,7 @@ func (service Service) Install(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	content := service.unit()
-	if service.System == "darwin" {
-		content = service.agent()
-	}
-	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
-		return "", err
-	}
-	if err := atomicfile.Write(path, func(out io.Writer) error {
-		_, err := io.WriteString(out, content)
-		return err
-	}); err != nil {
+	if err := service.write(path); err != nil {
 		return "", err
 	}
 	if service.System == "darwin" {
@@ -87,6 +103,25 @@ func (service Service) Install(ctx context.Context) (string, error) {
 		}
 	}
 	return path, nil
+}
+
+// write writes the service file.
+func (service Service) write(path string) error {
+	content := service.unit()
+	if service.System == "darwin" {
+		content = service.agent()
+	}
+	return writeFile(path, content)
+}
+
+func writeFile(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
+		return err
+	}
+	return atomicfile.Write(path, func(out io.Writer) error {
+		_, err := io.WriteString(out, content)
+		return err
+	})
 }
 
 // Uninstall stops the service and removes its file.

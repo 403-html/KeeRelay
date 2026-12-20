@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -44,7 +43,7 @@ const (
 
 // Environment variables of keerelay.
 const (
-	envDir        = "KEERELAY_CONFIG_DIR"
+	envDir        = devicestore.EnvDir
 	envPassword   = "KEERELAY_PASSWORD"
 	envAdminToken = "KEERELAY_ADMIN_TOKEN"
 )
@@ -172,7 +171,7 @@ func (program *program) code(err error) int {
 // start runs the command. Two commands that change the state cannot run
 // at the same time, so these need the lock of the directory.
 func (program *program) start(ctx context.Context, selected command, args []string) error {
-	dir, err := program.configDir()
+	dir, err := devicestore.Find(program.getenv)
 	if err != nil {
 		return err
 	}
@@ -225,17 +224,6 @@ func (program *program) takeLock() (func(), error) {
 		return nil, err
 	}
 	return unlock, nil
-}
-
-func (program *program) configDir() (string, error) {
-	if dir := program.getenv(envDir); dir != "" {
-		return filepath.Abs(dir)
-	}
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "keerelay"), nil
 }
 
 // parse reads flags and arguments in any order. It returns an error if
