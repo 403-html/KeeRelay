@@ -59,11 +59,16 @@ type Report struct {
 	Conflicts int `json:"conflicts"`
 	// Checked is the time of the last complete sync.
 	Checked time.Time `json:"checked"`
+	// Cause tells what kind of problem the last error is.
+	Cause Cause `json:"cause,omitempty"`
+	// Failing is the time of the first failure in a row.
+	Failing time.Time `json:"failing,omitzero"`
 }
 
-// Visible returns the report for the user. A pause hides other states.
+// Visible returns the report for the user. A pause hides other states, but
+// not a sync that runs now.
 func (report Report) Visible() Report {
-	if report.Paused {
+	if report.Paused && report.State != Synchronizing {
 		report.State = Paused
 	}
 	return report
