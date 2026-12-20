@@ -665,3 +665,134 @@ func TestGoodStream(t *testing.T) {
 		})
 	}
 }
+
+// TestWait checks that a program gets each change without polling.
+func TestWait(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.settled()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		report, number := world.service.Wait(ctx, 0)
+		if report.State != status.Synced || number == 0 {
+			t.Fatalf("report %+v, number %d", report, number)
+		}
+		start := time.Now()
+		go func() {
+			time.Sleep(time.Second)
+			_ = world.service.Pause()
+		}()
+		report, next := world.service.Wait(ctx, number)
+		if report.State != status.Paused || next != number+1 || time.Since(start) != time.Second {
+			t.Errorf("report %+v, number %d after %s", report, next, time.Since(start))
+		}
+		// A second pause changes nothing.
+		_ = world.service.Pause()
+		if _, same := world.service.Wait(ctx, next); same != next || time.Since(start) != time.Minute {
+			t.Errorf("number %d after %s", same, time.Since(start))
+		}
+	})
+}
+
+func TestNumberOfTheFirstReport(t *testing.T) {
+	service, err := daemon.New(daemon.Config{Records: newWorld(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, number := service.Wait(context.Background(), 0); number != 1 {
+		t.Errorf("number %d, want 1", number)
+	}
+}
+
+func TestLive(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.settled()
+		if !world.service.Live() {
+			t.Error("the stream is open")
+		}
+		send(t, world.closed, errBroken)
+		world.wait(0)
+		if world.service.Live() {
+			t.Error("the stream is closed")
+		}
+	})
+}
+
+func TestCauseAndFirstFailure(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.settled()
+		world.with(func() { world.err = replica.ErrNoToken })
+		world.service.Sync()
+		world.wait(0)
+		first := time.Now()
+		world.wait(time.Minute)
+		report := world.service.Report()
+		if report.Cause != status.CauseAccess || !report.Failing.Equal(first) {
+			t.Errorf("report %+v, want a failure since %s", report, first)
+		}
+		// The cause stays in the file while the next sync runs.
+		world.with(func() { world.duration = time.Hour })
+		world.service.Sync()
+		world.wait(0)
+		world.stop()
+		if world.report.Cause != status.CauseAccess || !world.report.Failing.Equal(first) {
+			t.Errorf("saved report %+v", world.report)
+		}
+		world.duration, world.err = 0, nil
+		world.start()
+		world.wait(tick)
+		if report := world.service.Report(); report.Cause != "" || !report.Failing.IsZero() {
+			t.Errorf("report %+v after a success", report)
+		}
+	})
+}
+
+// TestSyncNowDuringAPause does one sync and stays paused.
+func TestSyncNowDuringAPause(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.settled()
+		_ = world.service.Pause()
+		world.with(func() { world.duration = time.Second })
+		world.service.SyncNow()
+		world.wantSyncs(world.wait(0), 1)
+		world.want(status.Synchronizing)
+		world.wait(time.Second)
+		world.want(status.Paused)
+		// The next sync needs another click.
+		world.service.Sync()
+		world.service.LocalChanged()
+		world.wantSyncs(world.wait(time.Hour), 0)
+		world.with(func() { world.duration, world.err = 0, replica.ErrLocked })
+		world.service.SyncNow()
+		world.wantSyncs(world.wait(0), 1)
+		report := world.service.Report()
+		if report.State != status.Paused || report.Cause != status.CauseLocked || report.Message == "" {
+			t.Errorf("report %+v, want the reason of the failure", report)
+		}
+		world.wantSyncs(world.wait(time.Hour), 0)
+	})
+}
+
+// TestSyncNowWhileTheFileChanges pauses before and after the click.
+func TestSyncNowWhileTheFileChanges(t *testing.T) {
+	for name, clicks := range map[string][]func(*daemon.Service){
+		"click, then pause": {(*daemon.Service).SyncNow, pauseNow},
+		"pause, then click": {(*daemon.Service).Sync, pauseNow, (*daemon.Service).SyncNow},
+	} {
+		run(t, func(t *testing.T, world *world) {
+			world.settled()
+			world.with(func() { world.stamps = []string{"two"} })
+			before := world.count()
+			for _, click := range clicks {
+				click(world.service)
+				world.wait(settle / 4)
+			}
+			world.wait(time.Minute)
+			if got := world.count() - before; got != 1 {
+				t.Errorf("%s: %d syncs, want 1", name, got)
+			}
+			world.want(status.Paused)
+		})
+	}
+}
+
+func pauseNow(service *daemon.Service) { _ = service.Pause() }
