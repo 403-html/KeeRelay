@@ -10,40 +10,84 @@ import (
 	"time"
 
 	gkp "github.com/tobischo/gokeepasslib/v3"
+	"github.com/tobischo/gokeepasslib/v3/wrappers"
 )
 
 // Comparison shows the two versions of one conflict to a user.
 // It has database content, so it must not go to a log or a report.
 type Comparison struct {
-	Conflict Conflict
-	Local    Version
-	Remote   Version
+	Conflict Conflict `json:"conflict"`
+	Local    Version  `json:"local"`
+	Remote   Version  `json:"remote"`
 	// Fields are the fields that the two versions disagree on.
-	Fields []FieldPair
+	Fields []FieldPair `json:"fields"`
 }
 
 // Version is one side of a conflict.
 type Version struct {
 	// Exists is false if this side deleted the object.
-	Exists   bool
-	Name     string
-	Group    string
-	Modified time.Time
+	Exists bool   `json:"exists"`
+	Name   string `json:"name"`
+	// SecretName means that the title is a protected field.
+	SecretName bool      `json:"secret_name,omitempty"`
+	Group      string    `json:"group"`
+	Modified   time.Time `json:"modified"`
 }
 
 // FieldPair is one field with its value on both sides.
 type FieldPair struct {
-	Name   string
-	Local  Value
-	Remote Value
+	Name   string `json:"name"`
+	Local  Value  `json:"local"`
+	Remote Value  `json:"remote"`
 }
 
 // Value is the value of a field. Secret marks all values that are not
 // known to be safe to show.
 type Value struct {
-	Exists bool
-	Secret bool
-	Text   string
+	Exists bool   `json:"exists"`
+	Secret bool   `json:"secret"`
+	Text   string `json:"text"`
+}
+
+// Redacted returns the comparison without secret values. It cuts the other
+// texts after limit characters. Use it before it leaves the process.
+func (comparison Comparison) Redacted(limit int) Comparison {
+	fields := make([]FieldPair, len(comparison.Fields))
+	for i, field := range comparison.Fields {
+		field.Local, field.Remote = field.Local.redacted(limit), field.Remote.redacted(limit)
+		field.Name = cut(field.Name, limit)
+		fields[i] = field
+	}
+	comparison.Fields = fields
+	// Both sides usually have the same title, so one protection is enough.
+	secret := comparison.Local.SecretName || comparison.Remote.SecretName
+	comparison.Local = comparison.Local.redacted(secret, limit)
+	comparison.Remote = comparison.Remote.redacted(secret, limit)
+	return comparison
+}
+
+func (version Version) redacted(secret bool, limit int) Version {
+	version.SecretName = secret
+	if secret {
+		version.Name = ""
+	}
+	version.Name, version.Group = cut(version.Name, limit), cut(version.Group, limit)
+	return version
+}
+
+func cut(text string, limit int) string {
+	if chars := []rune(text); len(chars) > limit {
+		return string(chars[:limit]) + "..."
+	}
+	return text
+}
+
+func (value Value) redacted(limit int) Value {
+	if value.Secret {
+		value.Text = ""
+	}
+	value.Text = cut(value.Text, limit)
+	return value
 }
 
 // Names of the group fields in a comparison.
@@ -116,9 +160,7 @@ func compareOne(trees [3]*tree, conflict Conflict) (Comparison, error) {
 func metaVersion(tree *tree) Version {
 	meta := tree.db.Content.Meta
 	version := Version{Exists: true, Name: meta.DatabaseName}
-	if meta.SettingsChanged != nil {
-		version.Modified = meta.SettingsChanged.Time
-	}
+	version.Modified = dateOf(meta.SettingsChanged)
 	return version
 }
 
@@ -139,14 +181,26 @@ func (tree *tree) version(object Object, id uuid) (Version, map[string]string) {
 		return version, groupFields(node.group)
 	}
 	version.Name, version.Modified = node.entry.GetTitle(), modified(node.entry.Times)
-	return version, tree.fields(node.entry)
+	fields := tree.fields(node.entry)
+	version.SecretName = valueOf(fields, fieldString+stringTitle).Secret
+	return version, fields
 }
 
-func modified(times gkp.TimeData) time.Time {
-	if times.LastModificationTime == nil {
+func modified(times gkp.TimeData) time.Time { return dateOf(times.LastModificationTime) }
+
+// maxYear is the last year that JSON can have.
+const maxYear = 9999
+
+// dateOf returns no date if a device wrote one that JSON cannot have.
+func dateOf(wrapper *wrappers.TimeWrapper) time.Time {
+	if wrapper == nil {
 		return time.Time{}
 	}
-	return times.LastModificationTime.Time
+	date := wrapper.Time.UTC()
+	if date.Year() < 0 || date.Year() > maxYear {
+		return time.Time{}
+	}
+	return date
 }
 
 func groupFields(group *gkp.Group) map[string]string {

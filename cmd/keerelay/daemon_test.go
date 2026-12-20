@@ -139,7 +139,7 @@ func (machine *machine) startDaemon() *background {
 }
 
 func (background *background) report() (status.Report, error) {
-	dir := filepath.Join(background.env[envDir], daemonDir)
+	dir := filepath.Join(background.env[envDir], ipc.DirName)
 	return ipc.Call(context.Background(), dir, ipc.Request{Command: ipc.Status})
 }
 

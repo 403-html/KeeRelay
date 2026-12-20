@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -44,7 +43,7 @@ const (
 
 // Environment variables of keerelay.
 const (
-	envDir        = "KEERELAY_CONFIG_DIR"
+	envDir        = devicestore.EnvDir
 	envPassword   = "KEERELAY_PASSWORD"
 	envAdminToken = "KEERELAY_ADMIN_TOKEN"
 )
@@ -77,7 +76,7 @@ type program struct {
 	out, errs io.Writer
 	getenv    func(string) string
 	// secret asks for a secret without an echo.
-	secret    func(ctx context.Context, prompt string) (string, error)
+	secret    asker
 	transport func(caPEM []byte) (http.RoundTripper, error)
 	tokens    client.Tokens
 	pause     client.Pause
@@ -172,27 +171,40 @@ func (program *program) code(err error) int {
 // start runs the command. Two commands that change the state cannot run
 // at the same time, so these need the lock of the directory.
 func (program *program) start(ctx context.Context, selected command, args []string) error {
-	dir, err := program.configDir()
+	dir, err := devicestore.Find(program.getenv)
 	if err != nil {
 		return err
 	}
 	program.store = devicestore.Store{Dir: dir}
-	flags := flag.NewFlagSet("keerelay "+args[0], flag.ContinueOnError)
-	flags.SetOutput(program.errs)
 	if selected.shared {
 		if err := program.store.MakeDir(); err != nil {
 			return err
 		}
-		return selected.run(program, ctx, flags, args[1:])
+		return selected.run(program, ctx, program.flags(args[0]), args[1:])
 	}
+	// The daemon looks at the new state. It is possibly not running.
+	defer func() { _, _ = program.call(ctx, ipc.Request{Command: ipc.Sync}) }()
+	return askUnlocked(ctx, program.secret, func(secret asker) error {
+		attempt := *program
+		attempt.secret = secret
+		return attempt.locked(ctx, selected, args)
+	})
+}
+
+// locked runs a command that changes the state.
+func (program *program) locked(ctx context.Context, selected command, args []string) error {
 	unlock, err := program.waitLock(ctx)
 	if err != nil {
 		return err
 	}
-	// The daemon looks at the new state. It is possibly not running.
-	defer func() { _, _ = program.call(ctx, ipc.Request{Command: ipc.Sync}) }()
 	defer unlock()
-	return selected.run(program, ctx, flags, args[1:])
+	return selected.run(program, ctx, program.flags(args[0]), args[1:])
+}
+
+func (program *program) flags(name string) *flag.FlagSet {
+	flags := flag.NewFlagSet("keerelay "+name, flag.ContinueOnError)
+	flags.SetOutput(program.errs)
+	return flags
 }
 
 // waitLock takes the lock of the directory. It waits if necessary.
@@ -225,17 +237,6 @@ func (program *program) takeLock() (func(), error) {
 		return nil, err
 	}
 	return unlock, nil
-}
-
-func (program *program) configDir() (string, error) {
-	if dir := program.getenv(envDir); dir != "" {
-		return filepath.Abs(dir)
-	}
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "keerelay"), nil
 }
 
 // parse reads flags and arguments in any order. It returns an error if

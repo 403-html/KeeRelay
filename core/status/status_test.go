@@ -82,6 +82,10 @@ func TestReport(t *testing.T) {
 	if report.Same(later) || later.Visible().State != status.Paused {
 		t.Errorf("a pause must show: %+v", later.Visible())
 	}
+	later.State = status.Synchronizing
+	if got := later.Visible().State; got != status.Synchronizing {
+		t.Errorf("a running sync shows as %s", got)
+	}
 }
 
 func TestEventDelay(t *testing.T) {

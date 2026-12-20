@@ -159,12 +159,13 @@ also has that revision until its cleanup.
 All commands of the sync client also work while the daemon runs. Only one
 process at a time changes the sync state. A command waits up to 30 seconds
 for a sync of the daemon. After the command, the daemon looks at the new
-state.
+state. While a command asks for a password or a token, the daemon and the
+tray client can work.
 
 ## Local connection
 
 The commands talk to the daemon through a Unix socket, also on Windows.
-Future clients use the same socket. The path is `daemon/daemon.sock` in the
+The [tray client](tray.md) uses the same socket. The path is `daemon/daemon.sock` in the
 [configuration directory](client.md#files).
 
 - Only the user can open the directory and the socket.
@@ -179,9 +180,35 @@ Future clients use the same socket. The path is `daemon/daemon.sock` in the
 {"version":1,"report":{"state":"synced","paused":false,"revision":42,"conflicts":0,"checked":"2026-12-20T10:00:00Z"}}
 ```
 
-The commands are `status`, `sync`, `pause`, `resume`, `unlock`, `lock` and
-`stop`. `unlock` also has a `password`. A failed command has an `error`.
+| Command | Fields of the request | Fields of the response |
+| --- | --- | --- |
+| `status`, `sync`, `pause`, `resume`, `lock`, `stop` | | |
+| `sync_now` | | |
+| `unlock` | `password` | |
+| `wait` | `after` | `number` |
+| `health` | | `health` |
+| `conflicts` | | `conflicts` |
+| `resolve` | `choices` | |
+| `revisions` | | `revisions` |
+| `restore` | `revision`, `sha256` | |
+| `devices` | `server`, `token` | `devices` |
+| `revoke` | `server`, `token`, `device_id` | |
+| `connect` | `server`, `database`, `token` | |
+
+- Each response has the `report` and its `number`. `wait` answers when the
+  number is not `after`. So a program gets each change without polling.
+- A failed command has an `error`. `code` is `locked`, `credentials`,
+  `token`, `unauthorized` or `unresolved` if a program can handle the error.
+- `sync` does nothing during a pause. `sync_now` does one sync and stays
+  paused.
+- `restore` fails if the revision does not have the digest in `sha256`.
+- `devices` and `revoke` need the admin token. The daemon does not store it.
+  It sends the token only if `server` is the server in the settings.
+- `connect` does the steps of `keerelay init`, with the
+  [extra checks](#extra-checks) of the daemon.
 
 Other programs of the same user can control the daemon. They can also read
 the memory and the files of the user, so the socket is not a protection
-against them. No response has database content or the password.
+against them. No response has the password or the value of a secret field.
+`conflicts` works only after `unlock`. Its response has the titles, the
+groups and the values that are not secret, for example user names.

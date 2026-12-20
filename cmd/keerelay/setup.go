@@ -38,7 +38,7 @@ func (program *program) init(ctx context.Context, flags *flag.FlagSet, args []st
 	if err != nil {
 		return err
 	}
-	result, err := service.Setup(ctx)
+	result, err := service.Setup(ctx, client.Options{})
 	if err != nil {
 		return err
 	}
@@ -90,10 +90,16 @@ func (program *program) config() (replica.Config, error) {
 	if err != nil {
 		return config, err
 	}
+	return program.checked(config)
+}
+
+// checked returns settings with a checked address and absolute paths.
+func (program *program) checked(config replica.Config) (replica.Config, error) {
 	if config.Server == "" || config.Database == "" {
 		return config, fmt.Errorf("%s needs server and database. Run \"keerelay init -server <address> <file>\"",
 			program.store.ConfigPath())
 	}
+	var err error
 	if config.Server, err = httpclient.Address(config.Server); err != nil {
 		return config, err
 	}
@@ -154,13 +160,12 @@ func (program *program) token(ctx context.Context, server string) (string, error
 	if err != nil && !errors.Is(err, replica.ErrNotConfigured) {
 		return "", err
 	}
-	token := program.getenv(envAdminToken)
+	token, text := program.getenv(envAdminToken), "Admin token or device token for "+server
 	if token != "" && err == nil && device.Server != server {
-		program.warnf("the server address changed, so %s is not used", envAdminToken)
-		token = ""
+		token, text = "", "The server address changed, so "+envAdminToken+" is not used. "+text
 	}
 	if token == "" {
-		if token, err = program.secret(ctx, "Admin token or device token for "+server); err != nil {
+		if token, err = program.secret(ctx, text); err != nil {
 			return "", err
 		}
 	}

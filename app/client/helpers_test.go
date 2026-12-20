@@ -119,6 +119,11 @@ func (remote *remote) Upload(_ context.Context, upload vault.Upload) (rev vault.
 	return rev, err
 }
 
+func (remote *remote) Restore(_ context.Context, number uint64, pre vault.Preconditions) (rev vault.Revision, err error) {
+	err = remote.call("restore", func() error { rev, err = remote.server.Restore(remote.device, number, pre); return err })
+	return rev, err
+}
+
 func (remote *remote) Acknowledge(_ context.Context, number uint64) error {
 	return remote.call("acknowledge", func() error { return remote.server.SetBase(remote.device, number) })
 }
@@ -182,14 +187,14 @@ func (dev *device) ask(label string, attempt int) ([]*gkp.DBCredentials, error) 
 
 func (dev *device) setup() client.Result {
 	dev.t.Helper()
-	result, err := dev.service.Setup(context.Background())
+	result, err := dev.service.Setup(context.Background(), client.Options{})
 	must(dev.t, err)
 	return result
 }
 
 func (dev *device) setupErr(want error) {
 	dev.t.Helper()
-	_, err := dev.service.Setup(context.Background())
+	_, err := dev.service.Setup(context.Background(), client.Options{})
 	wantErr(dev.t, err, want)
 }
 

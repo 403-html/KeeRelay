@@ -100,7 +100,8 @@ func (service *Service) needed() bool {
 	// The monotonic clock can stop during a sleep. Compare the wall clock.
 	slept := since(now, service.last).Abs() > service.config.Tick+maxJump
 	taken, report, live := service.take(now)
-	if report.Paused {
+	service.manual = taken.manual
+	if report.Paused && !taken.manual {
 		return false
 	}
 	due := since(now, service.tried) >= status.Delay(report.State, service.failures, live)
@@ -199,10 +200,15 @@ func (service *Service) record(result client.Result, err error) {
 	}
 	service.save(func(report *status.Report) {
 		report.State, report.Message = status.After(err, conflicts), ""
+		report.Cause = status.CauseOf(err)
 		if err != nil {
 			report.Message = err.Error()
+			if report.Failing.IsZero() {
+				report.Failing = service.tried.UTC().Round(0)
+			}
 			return
 		}
+		report.Failing = time.Time{}
 		report.Conflicts = conflicts
 		report.Revision, report.Checked = result.Base.Revision, service.tried
 	})
@@ -213,8 +219,10 @@ func (service *Service) record(result client.Result, err error) {
 func (service *Service) begin() bool {
 	paused := false
 	service.save(func(report *status.Report) {
+		// The user can also ask while a program writes the file.
+		paused = report.Paused && !service.manual && !service.hints.manual
 		service.hints = hints{}
-		if paused = report.Paused; !paused {
+		if !paused {
 			report.State = status.Synchronizing
 		}
 	})

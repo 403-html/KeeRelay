@@ -19,7 +19,7 @@ import (
 func TestFirstUpload(t *testing.T) {
 	server := newServer(t)
 	home, travel := newDevice(t, server, "home"), newDevice(t, server, "travel")
-	_, err := home.service.Setup(context.Background())
+	_, err := home.service.Setup(context.Background(), client.Options{})
 	if err == nil {
 		t.Fatal("a setup without a file and without a revision did not fail")
 	}
@@ -138,7 +138,7 @@ func TestNewServer(t *testing.T) {
 func TestDamagedState(t *testing.T) {
 	home, _ := pair(t)
 	must(t, os.WriteFile(filepath.Join(home.store.Dir, "state.json"), []byte("{"), fileMode))
-	_, setupErr := home.service.Setup(context.Background())
+	_, setupErr := home.service.Setup(context.Background(), client.Options{})
 	_, syncErr := home.service.Sync(context.Background(), client.Options{})
 	for _, err := range []error{setupErr, syncErr} {
 		if err == nil || errors.Is(err, replica.ErrNotLinked) {

@@ -18,7 +18,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/403-html/keerelay/core/merge"
 	"github.com/403-html/keerelay/core/status"
+	"github.com/403-html/keerelay/core/vault"
 )
 
 // Version is the version of the protocol.
@@ -27,13 +29,35 @@ const Version = 1
 // Commands of the daemon.
 const (
 	Status = "status"
-	Sync   = "sync"
-	Pause  = "pause"
-	Resume = "resume"
-	Unlock = "unlock"
-	Lock   = "lock"
-	Stop   = "stop"
+	// Sync looks for changes. It does nothing during a pause.
+	Sync = "sync"
+	// SyncNow does one sync, also during a pause.
+	SyncNow = "sync_now"
+	Pause   = "pause"
+	Resume  = "resume"
+	Unlock  = "unlock"
+	Lock    = "lock"
+	Stop    = "stop"
+	// Wait answers when the report is not the report After.
+	Wait      = "wait"
+	Health    = "health"
+	Conflicts = "conflicts"
+	Resolve   = "resolve"
+	Revisions = "revisions"
+	Restore   = "restore"
+	Devices   = "devices"
+	Revoke    = "revoke"
+	Connect   = "connect"
 )
+
+// slow commands wait for a change, for a key derivation or for the server.
+var slow = map[string]bool{
+	Unlock: true, Wait: true, Conflicts: true, Resolve: true, Revisions: true,
+	Restore: true, Devices: true, Revoke: true, Connect: true,
+}
+
+// DirName is the directory of the socket in the configuration directory.
+const DirName = "daemon"
 
 // Limits of the protocol.
 const (
@@ -41,19 +65,22 @@ const (
 	dirMode    = 0o700
 	socketMode = 0o600
 	maxMessage = 64 << 10
+	// maxAnswer has space for many conflicts and revisions.
+	maxAnswer  = 16 << 20
 	maxClients = 16
 	sendTime   = 5 * time.Second
-	// unlockTime includes the key derivation of an unlock.
-	unlockTime = time.Minute
+	// slowTime is the limit for a slow command.
+	slowTime   = 3 * time.Minute
 	retryDelay = 100 * time.Millisecond
 )
 
 // Errors of the connection.
 var (
-	ErrNotRunning = errors.New("the daemon is not running, run \"keerelay daemon\"")
+	ErrNotRunning = status.ErrNotRunning
 	ErrPeer       = errors.New("the other program belongs to another user")
 	ErrProtocol   = errors.New("the daemon has another version, restart it")
 	ErrCommand    = errors.New("unknown command")
+	ErrTooLong    = errors.New("the answer of the daemon is too long")
 )
 
 // Request is one line of JSON from a client.
@@ -62,17 +89,56 @@ type Request struct {
 	Command string `json:"command"`
 	// Password is only for Unlock.
 	Password string `json:"password,omitempty"`
+	// After is only for Wait.
+	After uint64 `json:"after,omitempty"`
+	// Choices are only for Resolve.
+	Choices map[string]merge.Choice `json:"choices,omitempty"`
+	// Revision is only for Restore.
+	Revision uint64 `json:"revision,omitempty"`
+	// SHA256 is the digest of the revision that the user saw.
+	SHA256 string `json:"sha256,omitempty"`
+	// Token is the admin token. For Connect, it can be a device token.
+	Token string `json:"token,omitempty"`
+	// DeviceID is only for Revoke.
+	DeviceID string `json:"device_id,omitempty"`
+	// Server is the server that gets the token. For Connect, Server and
+	// Database are the new settings. Empty means no change there.
+	Server   string `json:"server,omitempty"`
+	Database string `json:"database,omitempty"`
 }
 
 // Response is one line of JSON from the daemon.
 type Response struct {
-	Version int           `json:"version"`
-	Error   string        `json:"error,omitempty"`
-	Report  status.Report `json:"report"`
+	Version int    `json:"version"`
+	Error   string `json:"error,omitempty"`
+	// Code names the errors that a program can handle.
+	Code   string        `json:"code,omitempty"`
+	Report status.Report `json:"report"`
+	// Number is the number of the report. Use it for Request.After.
+	Number uint64         `json:"number,omitempty"`
+	Health *status.Health `json:"health,omitempty"`
+	// Conflicts have titles and user names, but no secret value.
+	Conflicts []merge.Comparison `json:"conflicts,omitempty"`
+	Revisions []vault.Revision   `json:"revisions,omitempty"`
+	Devices   []vault.Device     `json:"devices,omitempty"`
 }
 
-// Handler runs a command and returns the report after it.
-type Handler func(ctx context.Context, request Request) (status.Report, error)
+// Check returns an error if the client cannot get the response.
+func (response Response) Check() error {
+	_, err := encode(response)
+	return err
+}
+
+func encode(response Response) ([]byte, error) {
+	data, err := json.Marshal(response)
+	if err == nil && len(data) >= maxAnswer {
+		err = ErrTooLong
+	}
+	return append(data, '\n'), err
+}
+
+// Handler runs a command. Its response has the report after the command.
+type Handler func(ctx context.Context, request Request) (Response, error)
 
 // Listen makes the socket in the directory. The caller must hold a lock
 // on the directory, because Listen removes an old socket.
@@ -131,68 +197,76 @@ func answer(ctx context.Context, conn net.Conn, handler Handler) {
 	}
 	_ = conn.SetDeadline(time.Now().Add(sendTime))
 	var request Request
-	response := Response{Version: Version}
-	if err := receive(conn, &request); err != nil {
+	if err := receive(conn, &request, maxMessage); err != nil {
 		return
 	}
 	if request.Version != Version {
-		response.Error = ErrProtocol.Error()
-		_ = send(conn, response)
+		_ = send(conn, Response{Version: Version, Error: ErrProtocol.Error()})
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, unlockTime-sendTime)
+	ctx, cancel := context.WithTimeout(ctx, slowTime-sendTime)
 	defer cancel()
 	// The client sends nothing more, so this read ends when it is gone. A
 	// password must not stay after the user stopped the command.
-	_ = conn.SetDeadline(time.Now().Add(unlockTime))
+	_ = conn.SetDeadline(time.Now().Add(slowTime))
 	go func() {
 		_, _ = conn.Read(make([]byte, 1))
 		cancel()
 	}()
-	report, err := handler(ctx, request)
-	response.Report = report
+	response, err := handler(ctx, request)
+	response.Version = Version
 	if err != nil {
-		response.Error = err.Error()
+		response.Error, response.Code = err.Error(), codeOf(err)
+	}
+	data, err := encode(response)
+	if err != nil {
+		data, _ = encode(Response{Version: Version, Error: err.Error()})
 	}
 	_ = conn.SetDeadline(time.Now().Add(sendTime))
-	_ = send(conn, response)
+	_, _ = conn.Write(data)
 }
 
-// Call sends one request to the daemon of the directory. It returns
-// ErrNotRunning if there is no daemon.
+// Call sends one request and returns the report of the daemon.
 func Call(ctx context.Context, dir string, request Request) (status.Report, error) {
+	response, err := Exchange(ctx, dir, request)
+	return response.Report, err
+}
+
+// Exchange sends one request to the daemon of the directory. It returns
+// ErrNotRunning if there is no daemon.
+func Exchange(ctx context.Context, dir string, request Request) (Response, error) {
 	dialer := net.Dialer{Timeout: sendTime}
 	conn, err := dialer.DialContext(ctx, "unix", filepath.Join(dir, socketFile))
 	if err != nil {
-		return status.Report{}, fmt.Errorf("%w (%w)", ErrNotRunning, err)
+		return Response{}, fmt.Errorf("%w (%w)", ErrNotRunning, err)
 	}
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	// The request can have the password, so check who gets it.
 	if err := checkPeer(conn); err != nil {
-		return status.Report{}, err
+		return Response{}, err
 	}
 	limit := sendTime
-	if request.Command == Unlock {
-		limit = unlockTime
+	if slow[request.Command] {
+		limit = slowTime
 	}
 	_ = conn.SetDeadline(time.Now().Add(limit))
 	request.Version = Version
 	if err := send(conn, request); err != nil {
-		return status.Report{}, err
+		return Response{}, err
 	}
 	var response Response
-	if err := receive(conn, &response); err != nil {
-		return status.Report{}, err
+	if err := receive(conn, &response, maxAnswer); err != nil {
+		return Response{}, err
 	}
 	if response.Version != Version {
-		return status.Report{}, ErrProtocol
+		return Response{}, ErrProtocol
 	}
 	if response.Error != "" {
-		return response.Report, errors.New(response.Error)
+		return response, remoteError{text: response.Error, cause: errorOf(response.Code)}
 	}
-	return response.Report, nil
+	return response, nil
 }
 
 func send(conn io.Writer, message any) error {
@@ -204,8 +278,8 @@ func send(conn io.Writer, message any) error {
 	return err
 }
 
-func receive(conn io.Reader, message any) error {
-	line, err := bufio.NewReader(io.LimitReader(conn, maxMessage)).ReadBytes('\n')
+func receive(conn io.Reader, message any, limit int64) error {
+	line, err := bufio.NewReader(io.LimitReader(conn, limit)).ReadBytes('\n')
 	if err != nil {
 		return fmt.Errorf("the connection to the daemon ended: %w", err)
 	}

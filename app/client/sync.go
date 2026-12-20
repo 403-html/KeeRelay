@@ -30,6 +30,8 @@ type Options struct {
 	// AcceptRevision is the number of a revision with old data that the
 	// user accepts, for example after a restore on the server.
 	AcceptRevision uint64
+	// AcceptSHA is the digest of old data that the user accepts.
+	AcceptSHA string
 	// AcceptKey accepts a master key that another device changed.
 	AcceptKey bool
 	// Background is for a sync that the user did not start. It has more
@@ -241,7 +243,7 @@ func (run *syncRun) checkOldData(operation replica.Operation, latest vault.Revis
 	if operation != replica.Download && operation != replica.Merge || !run.state.IsOld(latest.SHA256) {
 		return nil
 	}
-	if run.opts.AcceptRevision != latest.Number {
+	if run.opts.AcceptRevision != latest.Number && run.opts.AcceptSHA != latest.SHA256 {
 		return fmt.Errorf("revision %d: %w. If you restored it on purpose, run sync -accept-revision %d",
 			latest.Number, replica.ErrOldData, latest.Number)
 	}

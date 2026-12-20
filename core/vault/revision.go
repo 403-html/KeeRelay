@@ -34,6 +34,8 @@ type Revision struct {
 	Device       string    `json:"device"`
 	Parent       uint64    `json:"parent"`
 	RestoredFrom uint64    `json:"restored_from,omitempty"`
+	// Mine is only in an answer to a device. It made the revision itself.
+	Mine bool `json:"mine,omitempty"`
 }
 
 // ETag returns the strong entity tag of the revision, for example "rev-42".

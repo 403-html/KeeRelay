@@ -35,11 +35,11 @@ func serve(t *testing.T, handler Handler) string {
 	return dir
 }
 
-func echo(_ context.Context, request Request) (status.Report, error) {
+func echo(_ context.Context, request Request) (Response, error) {
 	if request.Command != Unlock || request.Password != "pass" {
-		return status.Report{}, ErrCommand
+		return Response{}, ErrCommand
 	}
-	return status.Report{State: status.Synced, Revision: 7}, nil
+	return Response{Report: status.Report{State: status.Synced, Revision: 7}}, nil
 }
 
 func TestCall(t *testing.T) {
@@ -119,7 +119,7 @@ func TestBadRequests(t *testing.T) {
 			_ = half.CloseWrite()
 		}
 		var response Response
-		err = receive(conn, &response)
+		err = receive(conn, &response, maxMessage)
 		if (err != nil) != (want == "") || response.Error != want {
 			t.Errorf("%.40q: response %+v, %v", text, response, err)
 		}
@@ -133,11 +133,11 @@ func TestBadRequests(t *testing.T) {
 // TestClientIsGone stops a command while the daemon works on it.
 func TestClientIsGone(t *testing.T) {
 	started, ended := make(chan struct{}), make(chan struct{})
-	dir := serve(t, func(ctx context.Context, _ Request) (status.Report, error) {
+	dir := serve(t, func(ctx context.Context, _ Request) (Response, error) {
 		close(started)
 		<-ctx.Done()
 		close(ended)
-		return status.Report{}, ctx.Err()
+		return Response{}, ctx.Err()
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

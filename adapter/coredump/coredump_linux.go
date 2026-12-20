@@ -3,7 +3,8 @@
 
 //go:build linux
 
-package main
+// Package coredump keeps the memory of a process out of core dumps.
+package coredump
 
 import (
 	"syscall"
@@ -11,9 +12,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// disableCoreDumps also clears the dumpable flag. The limit alone does not
+// Disable also clears the dumpable flag. The limit alone does not
 // stop a crash handler that gets the dump through a pipe.
-func disableCoreDumps() error {
+func Disable() error {
 	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
 		return err
 	}

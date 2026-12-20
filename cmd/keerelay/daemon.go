@@ -10,27 +10,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/403-html/keerelay/adapter/autostart"
+	"github.com/403-html/keerelay/adapter/coredump"
 	"github.com/403-html/keerelay/adapter/filelock"
 	"github.com/403-html/keerelay/adapter/filewatch"
 	"github.com/403-html/keerelay/adapter/ipc"
 	"github.com/403-html/keerelay/app/daemon"
 	"github.com/403-html/keerelay/core/status"
-	"github.com/403-html/keerelay/core/vault"
-)
-
-// Names of the daemon.
-const (
-	// daemonDir has the lock and the socket of the daemon.
-	daemonDir   = "daemon"
-	serviceName = "keerelay"
-	// nameDigits is the length of the digest in a service name.
-	nameDigits = 8
 )
 
 func (program *program) daemon(ctx context.Context, flags *flag.FlagSet, args []string) error {
@@ -64,7 +54,7 @@ func (program *program) runDaemon(ctx context.Context, noTime bool) error {
 	}
 	defer func() { _ = lock.Close() }()
 	// A core dump could have the master password.
-	if err := disableCoreDumps(); err != nil {
+	if err := coredump.Disable(); err != nil {
 		return err
 	}
 	program.tokens = &cachedTokens{Tokens: program.tokens}
@@ -90,39 +80,15 @@ func (program *program) runDaemon(ctx context.Context, noTime bool) error {
 		Failed: func(err error) { log.Failed("file watch", err) },
 	}
 	var group sync.WaitGroup
-	group.Go(func() { ipc.Serve(ctx, listener, handler(service, stop)) })
+	desk := desk{program: program, linked: linked, service: service, stop: stop, started: time.Now().UTC()}
+	group.Go(func() { ipc.Serve(ctx, listener, desk.handle) })
 	group.Go(func() { watcher.Run(ctx) })
 	service.Run(ctx)
 	group.Wait()
 	return nil
 }
 
-// handler connects the commands of the socket to the daemon.
-func handler(service *daemon.Service, stop func()) ipc.Handler {
-	return func(ctx context.Context, request ipc.Request) (status.Report, error) {
-		var err error
-		switch request.Command {
-		case ipc.Status:
-		case ipc.Sync:
-			service.Sync()
-		case ipc.Pause:
-			err = service.Pause()
-		case ipc.Resume:
-			err = service.Resume()
-		case ipc.Unlock:
-			err = service.Unlock(ctx, request.Password)
-		case ipc.Lock:
-			service.Lock()
-		case ipc.Stop:
-			stop()
-		default:
-			err = ipc.ErrCommand
-		}
-		return service.Report(), err
-	}
-}
-
-func (program *program) socketDir() string { return filepath.Join(program.store.Dir, daemonDir) }
+func (program *program) socketDir() string { return filepath.Join(program.store.Dir, ipc.DirName) }
 
 func (program *program) call(ctx context.Context, request ipc.Request) (status.Report, error) {
 	return ipc.Call(ctx, program.socketDir(), request)
@@ -223,24 +189,13 @@ func (program *program) uninstall(ctx context.Context) error {
 	return nil
 }
 
-// autostart returns the service of this directory. Another directory than
-// the default has its own service.
+// autostart returns the service of this directory.
 func (program *program) autostart() (autostart.Service, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return autostart.Service{}, err
-	}
 	executable, err := os.Executable()
 	if err != nil {
 		return autostart.Service{}, err
 	}
-	name := serviceName
-	if program.getenv(envDir) != "" {
-		name += "-" + vault.Sum([]byte(program.store.Dir))[:nameDigits]
-	}
-	// The service does not have the environment of this shell.
-	return autostart.Service{
-		Name: name, Program: executable, EnvName: envDir, EnvValue: program.store.Dir,
-		Home: home, System: runtime.GOOS, Run: program.manage,
-	}, nil
+	service, err := autostart.New(program.store.Dir, program.getenv(envDir) != "", executable)
+	service.Run = program.manage
+	return service, err
 }

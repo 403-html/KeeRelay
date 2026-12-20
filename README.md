@@ -161,7 +161,7 @@ devices sync. Run the server on a network that you control, behind TLS.
 | Sync server | Ready | [docs/server.md](docs/server.md) |
 | Sync client (CLI) | Ready | [docs/client.md](docs/client.md) |
 | Background daemon | Ready | [docs/daemon.md](docs/daemon.md) |
-| System tray client | Planned | |
+| System tray client | Ready on Linux, not tested on macOS and Windows | [docs/tray.md](docs/tray.md) |
 
 See [docs/architecture.md](docs/architecture.md) for the code layout.
 

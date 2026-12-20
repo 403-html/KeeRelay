@@ -34,11 +34,7 @@ func newPrompt(input *os.File, output io.Writer) *prompt {
 func (prompt *prompt) secret(ctx context.Context, text string) (string, error) {
 	descriptor := int(prompt.input.Fd())
 	if !term.IsTerminal(descriptor) {
-		line, err := prompt.lines.ReadString('\n')
-		if err != nil && line == "" {
-			return "", errors.New("no secret on the standard input")
-		}
-		return strings.TrimRight(line, "\r\n"), nil
+		return wait(ctx, prompt.line)
 	}
 	old, err := term.GetState(descriptor)
 	if err != nil {
@@ -46,22 +42,79 @@ func (prompt *prompt) secret(ctx context.Context, text string) (string, error) {
 	}
 	_, _ = fmt.Fprint(prompt.output, text+": ")
 	defer func() { _, _ = fmt.Fprintln(prompt.output) }()
+	secret, err := wait(ctx, func() (string, error) {
+		secret, err := term.ReadPassword(descriptor)
+		return string(secret), err
+	})
+	if ctx.Err() != nil {
+		// The read does not end, so turn on the echo again here.
+		_ = term.Restore(descriptor, old)
+	}
+	return secret, err
+}
+
+// line reads one secret from a pipe.
+func (prompt *prompt) line() (string, error) {
+	line, err := prompt.lines.ReadString('\n')
+	if err != nil && line == "" {
+		return "", errors.New("no secret on the standard input")
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// wait returns the result of read, or an error if the context ends first.
+func wait(ctx context.Context, read func() (string, error)) (string, error) {
 	type answer struct {
-		secret []byte
+		secret string
 		err    error
 	}
 	answers := make(chan answer, 1)
 	go func() {
-		secret, err := term.ReadPassword(descriptor)
+		secret, err := read()
 		answers <- answer{secret, err}
 	}()
 	select {
 	case got := <-answers:
-		return string(got.secret), got.err
+		return got.secret, got.err
 	case <-ctx.Done():
-		// The read does not end, so turn on the echo again here.
-		_ = term.Restore(descriptor, old)
 		return "", ctx.Err()
+	}
+}
+
+// asker asks the user for a secret.
+type asker func(ctx context.Context, text string) (string, error)
+
+// question is the error of a command that needs a secret from the user.
+type question struct{ text string }
+
+// Error implements error.
+func (question question) Error() string { return "no answer: " + question.text }
+
+// askUnlocked runs a command that takes the lock of the directory. If it
+// needs a secret, it ends, so nothing waits for the user with the lock.
+// Then it starts again with the answer, because the state can be new.
+func askUnlocked(ctx context.Context, user asker, run func(secret asker) error) error {
+	answers := map[string][]string{}
+	for {
+		// The command asks the same questions in the same order.
+		used := map[string]int{}
+		err := run(func(_ context.Context, text string) (string, error) {
+			number := used[text]
+			if number == len(answers[text]) {
+				return "", question{text}
+			}
+			used[text]++
+			return answers[text][number], nil
+		})
+		var open question
+		if !errors.As(err, &open) {
+			return err
+		}
+		secret, err := user(ctx, open.text)
+		if err != nil {
+			return err
+		}
+		answers[open.text] = append(answers[open.text], secret)
 	}
 }
 
@@ -74,11 +127,12 @@ func (program *program) ask(ctx context.Context, keyFiles ...string) kdbxfile.As
 			return nil, fmt.Errorf("%w (%s)", replica.ErrCredentials, envPassword)
 		}
 		if password == "" {
+			text := "Master password for the " + label
 			if attempt > 0 {
-				program.warnf("the password is wrong, or key_file in config.yaml is wrong")
+				text = "The password is wrong, or key_file in config.yaml is wrong. " + text
 			}
 			var err error
-			if password, err = program.secret(ctx, "Master password for the "+label); err != nil {
+			if password, err = program.secret(ctx, text); err != nil {
 				return nil, err
 			}
 		}

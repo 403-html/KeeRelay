@@ -37,6 +37,10 @@ var (
 	ErrBusy         = errors.New("another program uses the local database")
 	ErrLocked       = errors.New("the merge needs the master password, run unlock")
 	ErrSyncing      = errors.New("another keerelay command is running")
+	ErrCertificate  = errors.New("the TLS certificate of the server is not valid")
+	ErrNotRestored  = errors.New("the server has other data than the selected revision, look at the history")
+	ErrOtherServer  = errors.New("the server address changed in the meantime, try again")
+	ErrUnresolved   = errors.New("there are conflicts, select a version for each one first")
 )
 
 // Config has the settings that the user edits. It has no token.
