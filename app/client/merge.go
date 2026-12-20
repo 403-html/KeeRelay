@@ -109,7 +109,7 @@ func (run *syncRun) applyMerge(src sources, remote replica.Synced, remoteData []
 	if err := run.save(); err != nil {
 		return false, err
 	}
-	if err := run.service.Files.Replace(run.state.Database, src.sum, data); err != nil {
+	if err := run.service.Files.Replace(run.replacement(src, data)); err != nil {
 		return false, err
 	}
 	// The local database now has all changes of the remote revision. So

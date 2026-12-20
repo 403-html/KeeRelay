@@ -134,6 +134,9 @@ type device struct {
 	// asked has the labels of the password questions.
 	asked    []string
 	password string
+	// unlocked means that a daemon has the password.
+	unlocked bool
+	offset   time.Duration
 }
 
 func newDevice(t *testing.T, server *relay.Service, name string) *device {
@@ -160,7 +163,8 @@ func (dev *device) restart() {
 		Database: dev.path, Server: "https://one", DeviceID: dev.remote.device,
 		Remote: dev.remote, States: dev.store,
 		Files:     dbfile.Store{Backups: filepath.Join(dev.dir, "backups")},
-		Databases: &kdbxfile.Unlocker{Ask: dev.ask},
+		Databases: &kdbxfile.Unlocker{Ask: dev.ask, Ready: func() bool { return dev.unlocked }},
+		Now:       func() time.Time { return time.Now().Add(dev.offset) },
 		Pause: func(ctx context.Context, delay time.Duration) error {
 			dev.delays = append(dev.delays, delay)
 			return ctx.Err()
@@ -250,11 +254,13 @@ func (dev *device) field(title, key string) string {
 
 func (dev *device) resolveAll(choice merge.Choice) {
 	dev.t.Helper()
+	_, err := dev.service.Conflicts()
+	must(dev.t, err)
 	choices := map[string]merge.Choice{}
 	for _, key := range dev.state().Conflict.Open() {
 		choices[key] = choice
 	}
-	_, err := dev.service.Resolve(choices)
+	_, err = dev.service.Resolve(choices)
 	must(dev.t, err)
 }
 

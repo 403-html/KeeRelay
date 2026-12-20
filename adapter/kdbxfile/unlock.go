@@ -28,13 +28,20 @@ type Ask func(label string, attempt int) ([]*gkp.DBCredentials, error)
 // Unlocker implements the client.Databases port. It asks for credentials
 // only when it decrypts, and uses them again for the next database.
 type Unlocker struct {
-	Ask   Ask
+	Ask Ask
+	// Ready reports if Ask has an answer without the user. Nil means no.
+	Ready func() bool
 	known []*gkp.DBCredentials
 }
 
 // Check finds damage without credentials.
 func (unlocker *Unlocker) Check(data []byte) error {
 	return Check(data)
+}
+
+// Unlocked implements the client.Databases port.
+func (unlocker *Unlocker) Unlocked() bool {
+	return unlocker.Ready != nil && unlocker.Ready()
 }
 
 // Open decrypts a database in memory.

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/403-html/keerelay/adapter/dbfile"
 	"github.com/403-html/keerelay/adapter/httpclient"
@@ -216,6 +217,7 @@ func (program *program) offline(ctx context.Context, config replica.Config) clie
 		States:    program.store,
 		Databases: &kdbxfile.Unlocker{Ask: program.ask(ctx, config.KeyFile, config.OldKeyFile)},
 		Pause:     program.pause,
+		Now:       time.Now,
 	}
 }
 

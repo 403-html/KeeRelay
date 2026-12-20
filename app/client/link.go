@@ -106,7 +106,7 @@ func (service Service) link(ctx context.Context, data []byte) error {
 	if !ok {
 		return replica.ErrNoAncestor
 	}
-	return service.saveLink(replica.SyncedOf(latest), data)
+	return service.saveLink(replica.SyncedOf(latest), data, "")
 }
 
 // download writes the latest revision to a new file. It never replaces
@@ -127,7 +127,7 @@ func (service Service) download(ctx context.Context) (Result, error) {
 	if err := service.Files.Create(service.Database, data); err != nil {
 		return Result{}, err
 	}
-	if err := service.saveLink(base, data); err != nil {
+	if err := service.saveLink(base, data, base.SHA256); err != nil {
 		return Result{}, err
 	}
 	result, err := service.Sync(ctx, Options{})
@@ -145,11 +145,15 @@ func (service Service) newState(base replica.Synced) replica.State {
 	return state.Advance(base)
 }
 
-func (service Service) saveLink(base replica.Synced, data []byte) error {
+// saveLink stores the first common ancestor. received is the digest of a
+// downloaded file.
+func (service Service) saveLink(base replica.Synced, data []byte, received string) error {
 	if err := service.States.SaveSnapshot(data); err != nil {
 		return err
 	}
-	return service.States.Save(service.newState(base))
+	state := service.newState(base)
+	state.Received = received
+	return service.States.Save(state)
 }
 
 func (service Service) readChecked(path string) ([]byte, error) {

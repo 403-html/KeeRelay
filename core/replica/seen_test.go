@@ -34,9 +34,10 @@ func TestLast(t *testing.T) {
 
 func TestSeen(t *testing.T) {
 	var state State
-	for i := range maxSeen + 1 {
-		state = state.Advance(Synced{Revision: uint64(i + 1), SHA256: fmt.Sprint(i)})
+	for i := range maxSeen {
+		state.Seen = append(state.Seen, fmt.Sprint(i))
 	}
+	state = state.Advance(Synced{Revision: 1, SHA256: fmt.Sprint(maxSeen)})
 	wantSeen(t, state, map[string]bool{"0": false, "1": true, fmt.Sprint(maxSeen): true, "": false})
 	if len(state.Seen) != maxSeen {
 		t.Fatalf("%d digests, want %d", len(state.Seen), maxSeen)

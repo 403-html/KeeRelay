@@ -32,9 +32,9 @@ type Options struct {
 	AcceptRevision uint64
 	// AcceptKey accepts a master key that another device changed.
 	AcceptKey bool
-	// Background is for a sync that the user did not start. It does not
-	// replace a database that a password manager has open. After a network
-	// failure it ends, because the caller has its own schedule.
+	// Background is for a sync that the user did not start. It has more
+	// checks, see guard.go. If the server is not available or the file
+	// changes, it ends, because the caller has its own schedule.
 	Background bool
 }
 
@@ -142,22 +142,15 @@ func (service Service) checkSame(state replica.State, data []byte) error {
 	if err := service.Databases.Check(data); err != nil {
 		return err
 	}
-	moved, err := service.Databases.Open("database at the new path", data)
-	if err != nil {
-		return err
-	}
-	base, err := service.Databases.Open("database of the last sync", old)
-	if err != nil {
-		return err
-	}
-	if !merge.Related(moved, base) {
+	err = service.checkRelated("database at the new path", data, "database of the last sync", old)
+	if errors.Is(err, replica.ErrUnrelated) {
 		return replica.ErrOtherFile
 	}
-	return nil
+	return err
 }
 
 func (opts Options) retryable(err error) bool {
-	if opts.Background && errors.Is(err, replica.ErrUnavailable) {
+	if opts.Background && !errors.Is(err, vault.ErrStale) {
 		return false
 	}
 	return slices.ContainsFunc([]error{
@@ -277,6 +270,9 @@ func (run *syncRun) upload(ctx context.Context, src sources) (bool, error) {
 	if err := run.service.Databases.Check(src.data); err != nil {
 		return false, err
 	}
+	if err := run.guardUpload(ctx, src); err != nil {
+		return false, err
+	}
 	if run.opts.DryRun {
 		return run.did(replica.Upload), nil
 	}
@@ -313,12 +309,15 @@ func (run *syncRun) download(ctx context.Context, src sources) (bool, error) {
 	if run.opts.DryRun {
 		return run.did(replica.Download), nil
 	}
+	if err := run.limitDownload(); err != nil {
+		return false, err
+	}
 	remote := replica.SyncedOf(src.latest)
 	data, err := run.fetchLatest(ctx, remote)
 	if err != nil {
 		return false, err
 	}
-	if err := run.service.Files.Replace(run.state.Database, src.sum, data); err != nil {
+	if err := run.replaceWithRemote(src, remote, data); err != nil {
 		return false, err
 	}
 	if err := run.advance(remote, data); err != nil {

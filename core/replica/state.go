@@ -6,6 +6,7 @@ package replica
 import (
 	"cmp"
 	"slices"
+	"time"
 
 	"github.com/403-html/keerelay/core/merge"
 	"github.com/403-html/keerelay/core/vault"
@@ -14,8 +15,9 @@ import (
 // StateVersion is the version of the state format.
 const StateVersion = 1
 
-// maxSeen is the most digests in State.Seen.
-const maxSeen = 1000
+// maxSeen is the most digests in State.Seen. A hostile server must not
+// push out old digests in a short time.
+const maxSeen = 10000
 
 // State is the sync state of the linked database. It has digests, UUIDs
 // and choices only. The snapshots are encrypted KDBX files.
@@ -38,6 +40,13 @@ type State struct {
 	// Merging is a merge that possibly did not replace the local file yet.
 	Merging  *Merging  `json:"merging,omitempty"`
 	Conflict *Conflict `json:"conflict,omitempty"`
+	// Received is the digest of the last data that replaced the local file
+	// without a merge.
+	Received string `json:"received,omitempty"`
+	// Replaced has the times of the last unchecked downloads.
+	Replaced []time.Time `json:"replaced,omitempty"`
+	// Stopped means that there were too many unchecked downloads.
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // Merging records a merge before it replaces the local database.
@@ -129,6 +138,8 @@ type Conflict struct {
 	Remote      Synced                  `json:"remote"`
 	Items       []merge.Conflict        `json:"items"`
 	Choices     map[string]merge.Choice `json:"choices"`
+	// Shown is true after the user saw both versions of all items.
+	Shown bool `json:"shown,omitempty"`
 }
 
 // Matches reports if the conflict is about these two databases.

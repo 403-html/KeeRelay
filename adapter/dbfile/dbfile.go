@@ -22,13 +22,15 @@ import (
 
 // Names and limits of the backups.
 const (
-	backupExt  = ".kdbx"
-	lockExt    = ".lock"
-	timeFormat = "20060102T150405.000000000Z"
-	maxBackups = 10
-	maxDays    = 30
-	dayLength  = len("20060102")
-	dirMode    = 0o700
+	backupExt = ".kdbx"
+	lockExt   = ".lock"
+	// receivedExt marks data that came from the server without a merge.
+	receivedExt = "-received" + backupExt
+	timeFormat  = "20060102T150405.000000000Z"
+	maxBackups  = 10
+	maxDays     = 30
+	dayLength   = len("20060102")
+	dirMode     = 0o700
 )
 
 // Store implements the client.Files port.
@@ -101,27 +103,32 @@ func (store Store) Create(path string, data []byte) error {
 
 // Replace makes a backup of the database and replaces it. It compares
 // the digest of the old file again directly before the rename.
-func (store Store) Replace(path, oldSHA string, data []byte) error {
+func (store Store) Replace(replacement replica.Replacement) error {
 	// A rename on a symbolic link would replace the link.
-	path, err := filepath.EvalSymlinks(path)
+	path, err := filepath.EvalSymlinks(replacement.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return replica.ErrLocalChanged
 	}
 	if err != nil {
 		return err
 	}
-	old, err := unchanged(path, oldSHA)
+	old, err := unchanged(path, replacement.OldSHA)
 	if err != nil {
 		return err
 	}
-	if err := store.backup(old, oldSHA); err != nil {
+	if err := store.backup(old, replacement); err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
-	return busy(atomicfile.WriteChecked(path, writer(data), func(tmp *os.File) error {
+	return busy(atomicfile.WriteChecked(path, writer(replacement.Data), func(tmp *os.File) error {
 		if err := copyMode(path, tmp); err != nil {
 			return err
 		}
-		_, err := unchanged(path, oldSHA)
+		if replacement.WhenIdle {
+			if err := store.Idle(replacement.Path); err != nil {
+				return err
+			}
+		}
+		_, err := unchanged(path, replacement.OldSHA)
 		return err
 	}))
 }
@@ -158,7 +165,7 @@ func copyMode(path string, tmp *os.File) error {
 }
 
 // backup stores the old database and deletes old backups.
-func (store Store) backup(data []byte, sha string) error {
+func (store Store) backup(data []byte, replacement replica.Replacement) error {
 	if err := os.MkdirAll(store.Backups, dirMode); err != nil {
 		return err
 	}
@@ -166,7 +173,10 @@ func (store Store) backup(data []byte, sha string) error {
 	if store.Now != nil {
 		now = store.Now
 	}
-	name := now().UTC().Format(timeFormat) + "-" + sha + backupExt
+	name := now().UTC().Format(timeFormat) + "-" + replacement.OldSHA + backupExt
+	if replacement.Received {
+		name = strings.TrimSuffix(name, backupExt) + receivedExt
+	}
 	if err := atomicfile.Write(filepath.Join(store.Backups, name), writer(data)); err != nil {
 		return err
 	}
@@ -178,15 +188,21 @@ func (store Store) prune() error {
 	if err != nil {
 		return err
 	}
-	var names []string
+	// A hostile server can send many revisions. These have their own limit,
+	// so they cannot push out the versions of the user.
+	var own, received []string
 	for _, entry := range entries {
 		// The name of a temporary file starts with a dot.
 		if strings.HasSuffix(entry.Name(), backupExt) && len(entry.Name()) > dayLength &&
 			!strings.HasPrefix(entry.Name(), ".") {
-			names = append(names, entry.Name())
+			if strings.HasSuffix(entry.Name(), receivedExt) {
+				received = append(received, entry.Name())
+				continue
+			}
+			own = append(own, entry.Name())
 		}
 	}
-	for _, name := range expired(names) {
+	for _, name := range append(expired(own), expired(received)...) {
 		if err := os.Remove(filepath.Join(store.Backups, name)); err != nil {
 			return err
 		}
@@ -195,8 +211,7 @@ func (store Store) prune() error {
 }
 
 // expired returns the backups to delete. It keeps the last backups, and
-// the first backup of each day. Many bad revisions in a short time then
-// cannot push out the good backups. The names start with the time.
+// the first backup of each day. The names start with the time.
 func expired(names []string) []string {
 	slices.Sort(names)
 	var first, rest []string

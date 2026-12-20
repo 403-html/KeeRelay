@@ -14,6 +14,7 @@ import (
 
 // Conflicts returns both versions of each stored conflict. The result
 // has decrypted content, so the caller must only show it to the user.
+// After that, Resolve accepts choices for these conflicts.
 func (service Service) Conflicts() ([]merge.Comparison, error) {
 	state, data, err := service.conflict()
 	if err != nil {
@@ -31,7 +32,14 @@ func (service Service) Conflicts() ([]merge.Comparison, error) {
 	if err != nil {
 		return nil, err
 	}
-	return merge.Compare(dbs.base, dbs.local, dbs.remote, state.Conflict.Items)
+	comparisons, err := merge.Compare(dbs.base, dbs.local, dbs.remote, state.Conflict.Items)
+	if err != nil {
+		return nil, err
+	}
+	conflict := *state.Conflict
+	conflict.Shown = true
+	state.Conflict = &conflict
+	return comparisons, service.States.Save(state)
 }
 
 // Resolve stores choices for conflicts. It returns the conflict with all
@@ -42,6 +50,10 @@ func (service Service) Resolve(choices map[string]merge.Choice) (replica.Conflic
 		return replica.Conflict{}, err
 	}
 	conflict := *state.Conflict
+	if !conflict.Shown {
+		// A background sync possibly found new conflicts in the meantime.
+		return conflict, replica.ErrNotShown
+	}
 	merged := map[string]merge.Choice{}
 	maps.Copy(merged, conflict.Choices)
 	for key, choice := range choices {
