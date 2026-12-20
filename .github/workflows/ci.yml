@@ -22,11 +22,12 @@ jobs:
           go-version-file: go.mod
       - name: make check
         run: make check
+      # Dependabot sets its own commit body and branch name.
       - name: commit messages
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
         run: make commits RANGE=origin/${{ github.base_ref }}..${{ github.event.pull_request.head.sha }}
       - name: branch name
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           BRANCH: ${{ github.head_ref }}
         run: go run ./tools/conventions branch "$BRANCH"
