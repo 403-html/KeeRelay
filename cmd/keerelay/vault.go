@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -55,8 +56,14 @@ func (linked linkedVault) InSync(number uint64) bool {
 	return err == nil && linked.program.offline(context.Background(), config).InSync(number)
 }
 
-// Sync implements daemon.Vault.
+// Sync implements daemon.Vault. It takes the lock first, because another
+// command can change the settings and the state.
 func (linked linkedVault) Sync(ctx context.Context) (client.Result, error) {
+	unlock, err := linked.program.takeLock()
+	if err != nil {
+		return client.Result{}, err
+	}
+	defer unlock()
 	config, err := linked.program.config()
 	if err != nil {
 		return client.Result{}, err
@@ -65,12 +72,7 @@ func (linked linkedVault) Sync(ctx context.Context) (client.Result, error) {
 	if err != nil {
 		return client.Result{}, err
 	}
-	service.Databases = &kdbxfile.Unlocker{Ask: linked.keys.ask(config)}
-	unlock, err := linked.program.takeLock()
-	if err != nil {
-		return client.Result{}, err
-	}
-	defer unlock()
+	service.Databases = &kdbxfile.Unlocker{Ask: linked.keys.ask(config), Ready: linked.keys.ready}
 	return service.Sync(ctx, client.Options{Background: true})
 }
 
@@ -104,7 +106,8 @@ func (linked linkedVault) Watch(ctx context.Context, notify func(uint64)) error 
 }
 
 // Unlock implements daemon.Vault.
-func (linked linkedVault) Unlock(_ context.Context, password string) error {
+func (linked linkedVault) Unlock(ctx context.Context, password string) error {
+	locks := linked.keys.count()
 	config, err := linked.program.config()
 	if err != nil {
 		return err
@@ -113,37 +116,61 @@ func (linked linkedVault) Unlock(_ context.Context, password string) error {
 	if err != nil {
 		return err
 	}
-	var keys masterKeys
-	keys.set(password)
 	if err := kdbxfile.Check(data); err != nil {
 		return err
 	}
+	keys := masterKeys{password: &password}
 	if _, err := (&kdbxfile.Unlocker{Ask: keys.ask(config)}).Open("local database", data); err != nil {
 		return err
 	}
-	linked.keys.set(password)
-	return nil
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return linked.keys.set(password, locks)
 }
 
 // Lock implements daemon.Vault.
 func (linked linkedVault) Lock() { linked.keys.forget() }
 
+// errLockedAgain means that a lock command came during an unlock.
+var errLockedAgain = errors.New("another command locked the daemon")
+
 // masterKeys has the master password in memory only.
 type masterKeys struct {
 	lock     sync.Mutex
 	password *string
+	// locks counts the lock commands.
+	locks int
 }
 
-func (keys *masterKeys) set(password string) {
+func (keys *masterKeys) count() int {
 	keys.lock.Lock()
 	defer keys.lock.Unlock()
+	return keys.locks
+}
+
+// set keeps the password, unless there was a lock command after count.
+func (keys *masterKeys) set(password string, locks int) error {
+	keys.lock.Lock()
+	defer keys.lock.Unlock()
+	if keys.locks != locks {
+		return errLockedAgain
+	}
 	keys.password = &password
+	return nil
 }
 
 func (keys *masterKeys) forget() {
 	keys.lock.Lock()
 	defer keys.lock.Unlock()
 	keys.password = nil
+	keys.locks++
+}
+
+func (keys *masterKeys) ready() bool {
+	keys.lock.Lock()
+	defer keys.lock.Unlock()
+	return keys.password != nil
 }
 
 func (keys *masterKeys) ask(config replica.Config) kdbxfile.Ask {
@@ -182,6 +209,33 @@ func (tokens *cachedTokens) Get(device replica.Device) (string, error) {
 		tokens.device, tokens.token = device, token
 	}
 	return token, err
+}
+
+// sharedTransport keeps the connections between syncs. A new transport for
+// each sync would leave many open connections.
+type sharedTransport struct {
+	make func(caPEM []byte) (http.RoundTripper, error)
+	lock sync.Mutex
+	// current is for the certificates in caPEM.
+	caPEM   string
+	current http.RoundTripper
+}
+
+func (shared *sharedTransport) get(caPEM []byte) (http.RoundTripper, error) {
+	shared.lock.Lock()
+	defer shared.lock.Unlock()
+	if shared.current != nil && shared.caPEM == string(caPEM) {
+		return shared.current, nil
+	}
+	transport, err := shared.make(caPEM)
+	if err != nil {
+		return nil, err
+	}
+	if old, ok := shared.current.(interface{ CloseIdleConnections() }); ok {
+		old.CloseIdleConnections()
+	}
+	shared.caPEM, shared.current = string(caPEM), transport
+	return transport, nil
 }
 
 // daemonLog implements daemon.Log. It never gets database content.

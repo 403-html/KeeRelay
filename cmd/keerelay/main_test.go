@@ -81,6 +81,8 @@ type machine struct {
 	env    map[string]string
 	// creds open the database if it has a key file.
 	creds *gkp.DBCredentials
+	// lockTries is for a machine with a daemon.
+	lockTries int
 }
 
 func newHandler(t *testing.T, logs *bytes.Buffer) http.Handler {
@@ -120,7 +122,7 @@ func (machine *machine) run(code int, args ...string) string {
 
 func (machine *machine) program(output io.Writer) *program {
 	return &program{
-		out: output, errs: output, tokens: machine.tokens, pause: pause,
+		out: output, errs: output, tokens: machine.tokens, pause: pause, lockTries: machine.lockTries,
 		getenv: func(key string) string { return machine.env[key] },
 		secret: func(_ context.Context, text string) (string, error) {
 			machine.prompts = append(machine.prompts, text)

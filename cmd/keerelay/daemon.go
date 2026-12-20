@@ -68,6 +68,7 @@ func (program *program) runDaemon(ctx context.Context, noTime bool) error {
 		return err
 	}
 	program.tokens = &cachedTokens{Tokens: program.tokens}
+	program.transport = (&sharedTransport{make: program.transport}).get
 	log := newLog(program.errs, noTime)
 	linked := linkedVault{program: program, keys: &masterKeys{}}
 	service, err := daemon.New(daemon.Config{

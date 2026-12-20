@@ -120,6 +120,7 @@ type background struct {
 
 func (machine *machine) startDaemon() *background {
 	machine.t.Helper()
+	machine.lockTries = lockTries
 	background := &background{machine: machine, network: newNetwork(machine.handler), log: &lockedBuffer{}}
 	program := machine.program(background.log)
 	program.transport = func([]byte) (http.RoundTripper, error) { return background.network, nil }
@@ -225,6 +226,12 @@ func TestDaemonMergesAfterUnlock(t *testing.T) {
 	travel.wait(status.Conflict, func() bool { return travel.secret() == "travel-pass" })
 	travel.want(travel.run(exitConflicts, "status"), "Daemon:   conflict")
 	// The daemon continues after the choice, without another command.
+	travel.want(travel.run(exitError, "resolve", "-all", "remote"), "run conflicts")
+	// Only this command shows the titles.
+	log := travel.output.String()
+	travel.run(exitConflicts, "conflicts")
+	travel.output.Reset()
+	travel.output.WriteString(log)
 	travel.run(exitOK, "resolve", "-all", "remote")
 	travel.wait(status.Synced, func() bool { return travel.secret() == "home-pass" })
 	travel.run(exitOK, "lock")
@@ -317,6 +324,52 @@ func TestDaemonLog(t *testing.T) {
 	newLog(&out, false).Started(status.Report{})
 	if !strings.HasPrefix(out.String(), "time=") {
 		t.Errorf("log without a time: %s", out.String())
+	}
+}
+
+// TestDaemonChecksWithThePassword copies another database over the file.
+func TestDaemonChecksWithThePassword(t *testing.T) {
+	t.Parallel()
+	home, travel := daemons(t)
+	home.run(exitOK, "unlock")
+	home.create()
+	report := home.wait(status.Error, always)
+	if !strings.Contains(report.Message, "another database") {
+		t.Errorf("message %q", report.Message)
+	}
+	travel.wait(status.Synced, travel.revision(1))
+	if got := travel.secret(); got != "first-pass" {
+		t.Errorf("password %q", got)
+	}
+}
+
+func TestMasterKeys(t *testing.T) {
+	t.Parallel()
+	var keys masterKeys
+	locks := keys.count()
+	keys.forget()
+	if err := keys.set("late", locks); !errors.Is(err, errLockedAgain) || keys.ready() {
+		t.Errorf("error %v, ready %t after a lock", err, keys.ready())
+	}
+	if err := keys.set("new", keys.count()); err != nil || !keys.ready() {
+		t.Errorf("error %v, ready %t", err, keys.ready())
+	}
+}
+
+func TestSharedTransport(t *testing.T) {
+	t.Parallel()
+	made := 0
+	shared := sharedTransport{make: func([]byte) (http.RoundTripper, error) {
+		made++
+		return &http.Transport{}, nil
+	}}
+	for _, caPEM := range []string{"one", "one", "two"} {
+		if _, err := shared.get([]byte(caPEM)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if made != 2 {
+		t.Errorf("%d transports, want 2", made)
 	}
 }
 
