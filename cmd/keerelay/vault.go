@@ -20,6 +20,7 @@ import (
 	"github.com/403-html/keerelay/app/client"
 	"github.com/403-html/keerelay/core/replica"
 	"github.com/403-html/keerelay/core/status"
+	"github.com/403-html/keerelay/core/vault"
 )
 
 // errSettings ends an event stream of old settings.
@@ -79,15 +80,11 @@ func (linked linkedVault) Sync(ctx context.Context) (client.Result, error) {
 // Watch implements daemon.Vault. It ends the stream if the settings or
 // the registration change.
 func (linked linkedVault) Watch(ctx context.Context, notify func(uint64)) error {
-	config, err := linked.program.config()
+	first, err := linked.connection()
 	if err != nil {
 		return err
 	}
-	token, err := linked.program.account().Token(config.Server)
-	if err != nil {
-		return err
-	}
-	remote, err := linked.program.connect(config, token)
+	remote, err := linked.program.connect(first.config, first.token)
 	if err != nil {
 		return err
 	}
@@ -95,14 +92,33 @@ func (linked linkedVault) Watch(ctx context.Context, notify func(uint64)) error 
 	defer cancel(nil)
 	go func() {
 		for linked.program.pause(ctx, linked.program.daemonTimes.recheck) == nil {
-			now, err := linked.program.config()
-			current, tokenErr := linked.program.account().Token(now.Server)
-			if err != nil || tokenErr != nil || now != config || current != token {
+			if now, err := linked.connection(); err != nil || now != first {
 				cancel(errSettings)
 			}
 		}
 	}()
 	return remote.Watch(ctx, notify)
+}
+
+// connection has all settings of an event stream.
+type connection struct {
+	config replica.Config
+	token  string
+	// caSum is the digest of the private CA.
+	caSum string
+}
+
+func (linked linkedVault) connection() (connection, error) {
+	config, err := linked.program.config()
+	if err != nil {
+		return connection{}, err
+	}
+	token, err := linked.program.account().Token(config.Server)
+	if err != nil {
+		return connection{}, err
+	}
+	caPEM, err := readCA(config)
+	return connection{config: config, token: token, caSum: vault.Sum(caPEM)}, err
 }
 
 // Unlock implements daemon.Vault.

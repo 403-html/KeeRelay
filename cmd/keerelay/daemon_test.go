@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/403-html/keerelay/adapter/dbfile"
+	"github.com/403-html/keerelay/adapter/devicestore"
 	"github.com/403-html/keerelay/adapter/ipc"
 	"github.com/403-html/keerelay/app/client"
 	"github.com/403-html/keerelay/core/replica"
@@ -370,6 +371,36 @@ func TestSharedTransport(t *testing.T) {
 	}
 	if made != 2 {
 		t.Errorf("%d transports, want 2", made)
+	}
+}
+
+// TestConnectionSettings replaces the CA file at the same path.
+func TestConnectionSettings(t *testing.T) {
+	t.Parallel()
+	machine := newMachine(t, newHandler(t, &bytes.Buffer{}))
+	machine.create()
+	machine.run(exitOK, "init", "-server", serverURL, machine.path)
+	caPath := filepath.Join(machine.env[envDir], "ca.pem")
+	machine.config("server: " + serverURL + "\ndatabase: ../vault.kdbx\nca_file: ca.pem\n")
+	program := machine.program(io.Discard)
+	program.store = devicestore.Store{Dir: machine.env[envDir]}
+	linked := linkedVault{program: program, keys: &masterKeys{}}
+	if _, err := linked.connection(); err == nil {
+		t.Error("a missing CA file is not an error")
+	}
+	var found []connection
+	for _, text := range []string{"one", "one", "two"} {
+		if err := os.WriteFile(caPath, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		now, err := linked.connection()
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = append(found, now)
+	}
+	if found[0] != found[1] || found[1] == found[2] {
+		t.Errorf("connections %+v", found)
 	}
 }
 
