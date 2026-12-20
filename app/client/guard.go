@@ -5,6 +5,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/403-html/keerelay/core/merge"
@@ -45,7 +46,6 @@ func (run *syncRun) unchecked() bool {
 // limitDownload stops unchecked downloads after a flood of revisions.
 func (run *syncRun) limitDownload() error {
 	if !run.unchecked() {
-		run.state = run.state.Allow()
 		return nil
 	}
 	state, err := run.state.Limit(run.service.Now())
@@ -59,8 +59,17 @@ func (run *syncRun) limitDownload() error {
 	return err
 }
 
-// replaceWithRemote replaces the local file with a downloaded revision. It
-// records the download first, so the next backup has the right kind.
+// allow ends a stop after each complete sync of the user.
+func (run *syncRun) allow() error {
+	if run.opts.Background || len(run.state.Replaced) == 0 {
+		return nil
+	}
+	run.state = run.state.Allow()
+	return run.save()
+}
+
+// replaceWithRemote replaces the local file with a downloaded revision.
+// Only a complete replacement counts. The caller saves the state.
 func (run *syncRun) replaceWithRemote(src sources, remote replica.Synced, data []byte) error {
 	if run.opts.Background && run.service.Databases.Unlocked() {
 		label := fmt.Sprintf("remote revision %d", remote.Revision)
@@ -68,15 +77,32 @@ func (run *syncRun) replaceWithRemote(src sources, remote replica.Synced, data [
 			return err
 		}
 	}
-	if run.unchecked() {
-		run.state = run.state.Count(run.service.Now())
-	}
-	replacement := run.replacement(src, data)
-	run.state.Received = remote.SHA256
-	if err := run.save(); err != nil {
+	if err := run.service.Files.Replace(run.replacement(src, data)); err != nil {
 		return err
 	}
-	return run.service.Files.Replace(replacement)
+	run.state.Received = remote.SHA256
+	if run.unchecked() {
+		run.state = run.state.Count(run.service.Now())
+	} else {
+		run.state = run.state.Allow()
+	}
+	return nil
+}
+
+// keepReceived makes a backup of a downloaded version before an upload. An
+// app without a reload can save old data over it, and nobody sees this.
+func (run *syncRun) keepReceived() error {
+	if run.state.Base.SHA256 != run.state.Received {
+		return nil
+	}
+	data, err := run.service.States.Snapshot(run.state.Received)
+	if errors.Is(err, replica.ErrBaseLost) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return run.service.Files.Keep(data)
 }
 
 func (run *syncRun) replacement(src sources, data []byte) replica.Replacement {

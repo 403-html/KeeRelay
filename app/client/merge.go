@@ -28,7 +28,7 @@ func (run *syncRun) merge(ctx context.Context, src sources) (bool, error) {
 		return true, nil
 	}
 	remote := replica.SyncedOf(src.latest)
-	remoteData, err := run.remoteData(ctx, remote)
+	remoteData, err := run.remoteData(ctx, src)
 	if err != nil {
 		return false, err
 	}
@@ -123,13 +123,13 @@ func (run *syncRun) applyMerge(src sources, remote replica.Synced, remoteData []
 
 // remoteData returns the latest revision. A stored conflict has it
 // already as a snapshot.
-func (run *syncRun) remoteData(ctx context.Context, remote replica.Synced) ([]byte, error) {
+func (run *syncRun) remoteData(ctx context.Context, src sources) ([]byte, error) {
 	if run.state.Conflict != nil {
-		if data, err := run.service.States.Snapshot(remote.SHA256); err == nil {
+		if data, err := run.service.States.Snapshot(src.latest.SHA256); err == nil {
 			return data, nil
 		}
 	}
-	return run.fetchLatest(ctx, remote)
+	return run.fetchLatest(ctx, src)
 }
 
 // baseData returns the common ancestor. If the snapshot is damaged, the

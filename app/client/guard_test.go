@@ -206,3 +206,142 @@ func TestConflictThatTheUserDidNotSee(t *testing.T) {
 	_, err = home.service.Resolve(nil)
 	wantErr(t, err, replica.ErrNotShown)
 }
+
+// noReplace fails each replacement, like a read-only directory.
+type noReplace struct{ client.Files }
+
+func (noReplace) Replace(replica.Replacement) error { return errBroken }
+
+func TestFailuresAreNotAFlood(t *testing.T) {
+	home, travel := pair(t)
+	travel.release(0)
+	files := home.service.Files
+	home.service.Files = noReplace{files}
+	for range 5 {
+		wantErr(t, home.background(), errBroken)
+	}
+	if state := home.state(); len(state.Replaced) != 0 || state.Received != "" {
+		t.Errorf("a failure counts as a download: %+v", state)
+	}
+	home.service.Files = files
+	must(t, home.background())
+}
+
+// TestUserEndsTheStop syncs a change of the user after a flood. This sync
+// has a merge, but no download.
+func TestUserEndsTheStop(t *testing.T) {
+	home, travel := pair(t)
+	for i := range 3 {
+		travel.release(i)
+		must(t, home.background())
+	}
+	travel.release(3)
+	wantErr(t, home.background(), replica.ErrFlood)
+	home.edit(add("bank"))
+	wantOps(t, home.sync(), replica.Merge, replica.Upload)
+	if state := home.state(); state.Stopped || len(state.Replaced) != 0 {
+		t.Fatalf("state %+v", state)
+	}
+	travel.sync()
+	travel.release(4)
+	must(t, home.background())
+}
+
+func TestThePasswordEndsTheStop(t *testing.T) {
+	home, travel := pair(t)
+	for i := range 3 {
+		travel.release(i)
+		must(t, home.background())
+	}
+	travel.release(3)
+	wantErr(t, home.background(), replica.ErrFlood)
+	home.unlocked = true
+	must(t, home.background())
+	if state := home.state(); state.Stopped || len(state.Replaced) != 0 {
+		t.Errorf("state %+v", state)
+	}
+}
+
+// TestOldAppOverADownload saves the old data of an app over a download.
+func TestOldAppOverADownload(t *testing.T) {
+	home, travel := pair(t)
+	old := home.open()
+	travel.edit(add("shop"))
+	travel.sync()
+	theirs := travel.bytes()
+	must(t, home.background())
+	must(t, kdbxfile.Save(old, home.path))
+	must(t, home.background())
+	kept := home.backups("*-received.kdbx")
+	if len(kept) != 1 || !bytes.Equal(kept[0], theirs) {
+		t.Errorf("%d received backups, want the version of the other device", len(kept))
+	}
+	// The next upload has no received version below it.
+	home.edit(add("bank"))
+	must(t, home.background())
+	if kept := home.backups("*.kdbx"); len(kept) != 2 {
+		t.Errorf("%d backups, want 2", len(kept))
+	}
+}
+
+// keepFails is a full disk for the backups.
+type keepFails struct{ client.Files }
+
+func (keepFails) Keep([]byte) error { return errBroken }
+
+func TestKeepBeforeTheUpload(t *testing.T) {
+	home, travel := pair(t)
+	travel.release(0)
+	must(t, home.background())
+	home.edit(add("bank"))
+	files := home.service.Files
+	home.service.Files = keepFails{files}
+	uploads := home.remote.calls["upload"]
+	wantErr(t, home.background(), errBroken)
+	if home.remote.calls["upload"] != uploads {
+		t.Error("the upload came before the backup")
+	}
+	// Without the snapshot, there is nothing to keep.
+	must(t, os.RemoveAll(filepath.Join(home.store.Dir, "snapshots")))
+	must(t, home.background())
+}
+
+// TestHiddenUpload sends an upload later that the server said had failed.
+func TestHiddenUpload(t *testing.T) {
+	home, _ := pair(t)
+	home.edit(add("bank"))
+	hidden := home.bytes()
+	home.remote.before["upload"] = func() error { return replica.ErrUnavailable }
+	wantErr(t, home.background(), replica.ErrUnavailable)
+	delete(home.remote.before, "upload")
+	home.edit(add("shop"))
+	must(t, home.background())
+	number := home.publish(hidden)
+	wantErr(t, home.background(), replica.ErrOldData)
+	if home.field("shop", "Title") != "shop" {
+		t.Fatal("the new entry is gone")
+	}
+	_, err := home.accept(number)
+	must(t, err)
+}
+
+// costly says that each file is too expensive to open.
+type costly struct{ client.Databases }
+
+func (costly) CheckCost([]byte, []byte) error { return replica.ErrCost }
+
+func TestExpensiveFile(t *testing.T) {
+	home, travel := pair(t)
+	travel.release(0)
+	home.service.Databases = costly{home.service.Databases}
+	home.unlocked = true
+	wantErr(t, home.background(), replica.ErrCost)
+	if len(home.asked) != 0 {
+		t.Error("the daemon opened the file")
+	}
+	// Without the password, the daemon does not open the file.
+	home.unlocked = false
+	must(t, home.background())
+	travel.release(1)
+	wantOps(t, home.sync(), replica.Download)
+}

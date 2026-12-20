@@ -10,6 +10,8 @@ import (
 	"encoding/binary"
 
 	gkp "github.com/tobischo/gokeepasslib/v3"
+
+	"github.com/403-html/keerelay/core/replica"
 )
 
 // Header fields with the settings of the key derivation.
@@ -31,19 +33,20 @@ const (
 
 // checkField checks the header fields with limits. A field can be there
 // more than one time, so each of them must be valid.
-func checkField(field uint8, value []byte) error {
+func checkField(field uint8, value []byte, total *cost) error {
 	switch field {
 	case fieldRounds:
+		total.add(map[string]uint64{"R": number(value)})
 		return checkRounds(number(value))
 	case fieldKDF:
-		return checkKDF(value)
+		return checkKDF(value, total)
 	}
 	return nil
 }
 
 // checkKDF reads the variant dictionary of KDBX 4. It takes the largest
 // value of each setting.
-func checkKDF(value []byte) error {
+func checkKDF(value []byte, total *cost) error {
 	reader := bytes.NewReader(value)
 	if err := skip(reader, int64(binary.Size(uint16(0)))); err != nil {
 		return err
@@ -67,6 +70,7 @@ func checkKDF(value []byte) error {
 		}
 		settings[string(name)] = max(settings[string(name)], number(content))
 	}
+	total.add(settings)
 	return checkSettings(settings)
 }
 
@@ -84,6 +88,46 @@ func checkSettings(settings map[string]uint64) error {
 func checkRounds(rounds uint64) error {
 	if rounds > maxRounds {
 		return errLimits()
+	}
+	return nil
+}
+
+// Limits of a file from the server, if nobody started the sync. They
+// compare the file with the local database, but never go below a minimum.
+const (
+	costFactor = 4
+	freeWork   = 4 << 30
+	freeMemory = 256 << 20
+	// roundWork is about the work of one AES round, in bytes of Argon2.
+	roundWork = 16
+)
+
+// cost is the work and the memory of a key derivation, in bytes.
+type cost struct{ work, memory uint64 }
+
+// add counts the settings. The limits keep the numbers small, and a file
+// over the limits is an error anyway.
+func (total *cost) add(settings map[string]uint64) {
+	total.memory = max(total.memory, settings["M"])
+	total.work += max(settings["M"], minMemory)*settings["I"] + settings["R"]*roundWork
+}
+
+func (total cost) over(local cost) bool {
+	return total.work > max(local.work*costFactor, freeWork) ||
+		total.memory > max(local.memory*costFactor, freeMemory)
+}
+
+// CheckCost implements the client.Databases port.
+func (unlocker *Unlocker) CheckCost(data, local []byte) error {
+	var remoteCost, localCost cost
+	if err := inspect(data, &remoteCost); err != nil {
+		return err
+	}
+	if err := inspect(local, &localCost); err != nil {
+		return err
+	}
+	if remoteCost.over(localCost) {
+		return replica.ErrCost
 	}
 	return nil
 }

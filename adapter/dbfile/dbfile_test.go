@@ -149,10 +149,10 @@ func TestExpired(t *testing.T) {
 		names = append(names, start.AddDate(0, 0, maxDays).Add(2*time.Hour+time.Duration(second)*time.Second).Format(timeFormat))
 	}
 	want = append(want, names[0])
-	if got := expired(names); !slices.Equal(got, want) {
+	if got := expired(names, maxBackups); !slices.Equal(got, want) {
 		t.Fatalf("expired %v, want %v", got, want)
 	}
-	if got := expired(names[:maxBackups]); len(got) != 0 {
+	if got := expired(names[:maxBackups], maxBackups); len(got) != 0 {
 		t.Fatalf("expired %v of the last backups", got)
 	}
 }
@@ -207,7 +207,7 @@ func TestReceivedBackups(t *testing.T) {
 	start, calls := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), 0
 	store.Now = func() time.Time { calls++; return start.Add(time.Duration(calls) * time.Second) }
 	old := "old"
-	for i := range 3 * maxBackups {
+	for i := range maxReceived + 10 {
 		next := fmt.Sprint(i)
 		// The first two versions are from the user.
 		must(t, store.Replace(replica.Replacement{
@@ -217,8 +217,8 @@ func TestReceivedBackups(t *testing.T) {
 	}
 	names, err := filepath.Glob(filepath.Join(store.Backups, "*"))
 	must(t, err)
-	if len(names) != maxBackups+3 {
-		t.Fatalf("%d backups, want %d", len(names), maxBackups+3)
+	if len(names) != maxReceived+3 {
+		t.Fatalf("%d backups, want %d", len(names), maxReceived+3)
 	}
 	for i, want := range []string{"old", "0"} {
 		if data, _ := os.ReadFile(names[i]); string(data) != want {
@@ -243,4 +243,49 @@ func TestLateLockFile(t *testing.T) {
 	}
 	replacement.WhenIdle = false
 	must(t, store.Replace(replacement))
+}
+
+// TestFailedReplacement checks that new tries do not fill the backups.
+func TestFailedReplacement(t *testing.T) {
+	store, path := newFile(t)
+	replacement := replica.Replacement{Path: path, OldSHA: vault.Sum([]byte("old")), Data: []byte("new")}
+	backups := func() int {
+		names, err := filepath.Glob(filepath.Join(store.Backups, "*"))
+		must(t, err)
+		return len(names)
+	}
+	// Another program changes the file during the backup.
+	store.Now = func() time.Time {
+		must(t, os.WriteFile(path, []byte("late"), 0o600))
+		return time.Now()
+	}
+	for range 3 {
+		must(t, os.WriteFile(path, []byte("old"), 0o600))
+		_ = store.Replace(replacement)
+	}
+	if got := backups(); got != 1 {
+		t.Errorf("%d backups of the same data", got)
+	}
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		return
+	}
+	must(t, os.RemoveAll(store.Backups))
+	must(t, os.WriteFile(path, []byte("old"), 0o600))
+	must(t, os.Chmod(filepath.Dir(path), 0o500))
+	err := store.Replace(replacement)
+	must(t, os.Chmod(filepath.Dir(path), 0o700))
+	if err == nil || backups() != 0 {
+		t.Errorf("error %v and %d backups in a read-only directory", err, backups())
+	}
+}
+
+func TestKeep(t *testing.T) {
+	store, _ := newFile(t)
+	must(t, store.Keep([]byte("one")))
+	must(t, store.Keep([]byte("one")))
+	names, err := filepath.Glob(filepath.Join(store.Backups, "*"+receivedExt))
+	must(t, err)
+	if len(names) != 1 {
+		t.Errorf("backups %v, want one", names)
+	}
 }

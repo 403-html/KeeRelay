@@ -238,7 +238,7 @@ func (run *syncRun) recover(ctx context.Context, src sources) error {
 // checkOldData stops before the sync goes back to data that the device had
 // before. A server can do that after a restore or in an attack.
 func (run *syncRun) checkOldData(operation replica.Operation, latest vault.Revision) error {
-	if operation != replica.Download && operation != replica.Merge || !run.state.HasSeen(latest.SHA256) {
+	if operation != replica.Download && operation != replica.Merge || !run.state.IsOld(latest.SHA256) {
 		return nil
 	}
 	if run.opts.AcceptRevision != latest.Number {
@@ -279,7 +279,10 @@ func (run *syncRun) upload(ctx context.Context, src sources) (bool, error) {
 	if err := run.service.States.SaveSnapshot(src.data); err != nil {
 		return false, err
 	}
-	run.state.Uploading = src.sum
+	if err := run.keepReceived(); err != nil {
+		return false, err
+	}
+	run.state = run.state.Send(src.sum)
 	if err := run.save(); err != nil {
 		return false, err
 	}
@@ -313,7 +316,7 @@ func (run *syncRun) download(ctx context.Context, src sources) (bool, error) {
 		return false, err
 	}
 	remote := replica.SyncedOf(src.latest)
-	data, err := run.fetchLatest(ctx, remote)
+	data, err := run.fetchLatest(ctx, src)
 	if err != nil {
 		return false, err
 	}
@@ -328,10 +331,13 @@ func (run *syncRun) download(ctx context.Context, src sources) (bool, error) {
 
 // fetchLatest downloads the latest revision. If the server deleted the
 // revision after it listed it, then there is a newer revision.
-func (run *syncRun) fetchLatest(ctx context.Context, rev replica.Synced) ([]byte, error) {
-	data, err := run.service.fetch(ctx, rev)
+func (run *syncRun) fetchLatest(ctx context.Context, src sources) ([]byte, error) {
+	data, err := run.service.fetch(ctx, replica.SyncedOf(src.latest))
 	if errors.Is(err, vault.ErrNotFound) {
 		return nil, vault.ErrStale
+	}
+	if err == nil && run.opts.Background && run.service.Databases.Unlocked() {
+		err = run.service.Databases.CheckCost(data, src.data)
 	}
 	return data, err
 }
@@ -364,6 +370,9 @@ func (run *syncRun) save() error {
 // finish tells the server the merge base. A failure here does not undo
 // the sync. The next sync tells the server again.
 func (run *syncRun) finish(ctx context.Context) (Result, error) {
+	if err := run.allow(); err != nil {
+		return run.result, err
+	}
 	run.result.Base = run.state.Base
 	run.result.Conflict = run.state.Conflict
 	base := run.state.Base.Revision

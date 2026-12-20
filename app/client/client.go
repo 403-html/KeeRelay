@@ -34,6 +34,9 @@ type Files interface {
 	// Replace makes a backup and replaces the file. It returns
 	// replica.ErrLocalChanged if the digest of the old file is different.
 	Replace(replacement replica.Replacement) error
+	// Keep makes a backup of a received version that another program
+	// replaced.
+	Keep(data []byte) error
 	// Idle returns replica.ErrBusy if a password manager has the file open.
 	Idle(path string) error
 }
@@ -54,6 +57,9 @@ type Databases interface {
 	// Check finds damage without a password. It returns
 	// replica.ErrCorrupt.
 	Check(data []byte) error
+	// CheckCost returns replica.ErrCost if a file needs much more work to
+	// open than the local database.
+	CheckCost(data, local []byte) error
 	// Unlocked reports if Open has a password without a question.
 	Unlocked() bool
 	// Open decrypts a database. It asks for a password if necessary.

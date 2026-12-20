@@ -81,24 +81,24 @@ func TestSettings(t *testing.T) {
 // an error or a valid dictionary, and never a panic.
 func TestDamagedKDF(t *testing.T) {
 	value := []byte("\x00\x01\x05\x01\x00\x00\x00I\x08\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00")
-	if err := checkKDF(value); err != nil {
+	if err := checkKDF(value, &cost{}); err != nil {
 		t.Fatal(err)
 	}
 	for size := range len(value) - 1 {
-		err := checkKDF(value[:size])
+		err := checkKDF(value[:size], &cost{})
 		if (err == nil) != (size == 2) {
 			t.Errorf("error %v for %d bytes", err, size)
 		}
 	}
 	negative := bytes.Clone(value)
 	copy(negative[3:], "\xff\xff\xff\xff")
-	if err := checkKDF(negative); err == nil {
+	if err := checkKDF(negative, &cost{}); err == nil {
 		t.Error("a negative size is good")
 	}
 	// The last value of two counts in the library, so both must be good.
 	double := append(bytes.Clone(value[:len(value)-1]), value[2:]...)
 	copy(double[12:], "\xff\xff\xff\xff\xff\xff\xff\xff")
-	if err := checkKDF(double); err == nil {
+	if err := checkKDF(double, &cost{}); err == nil {
 		t.Error("the first of two values has no limit")
 	}
 }
@@ -139,5 +139,45 @@ func TestStreamCipher(t *testing.T) {
 	}
 	if _, err := Decode(bytes.NewReader(data), gkp.NewPasswordCredentials("abcdefg12345678")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCost(t *testing.T) {
+	const mib = 1 << 20
+	argon := func(memory, rounds uint64) cost {
+		var total cost
+		total.add(map[string]uint64{"M": memory * mib, "I": rounds})
+		return total
+	}
+	for _, test := range []struct {
+		remote, local cost
+		over          bool
+	}{
+		{argon(64, 64), argon(64, 1), false},
+		{argon(64, 65), argon(64, 1), true},
+		{argon(64, 80), argon(64, 20), false},
+		{argon(64, 81), argon(64, 20), true},
+		{argon(256, 1), argon(1, 1), false},
+		{argon(257, 1), argon(1, 1), true},
+		{argon(400, 1), argon(100, 1), false},
+	} {
+		if got := test.remote.over(test.local); got != test.over {
+			t.Errorf("%+v over %+v: %t", test.remote, test.local, got)
+		}
+	}
+	local := encoded(t, gkp.WithDatabaseKDBXVersion3())
+	slow := bytes.Clone(local)
+	binary.LittleEndian.PutUint64(field3(slow, fieldRounds), maxRounds)
+	unlocker := &Unlocker{}
+	if err := unlocker.CheckCost(local, local); err != nil {
+		t.Error(err)
+	}
+	if err := unlocker.CheckCost(slow, local); !errors.Is(err, replica.ErrCost) {
+		t.Errorf("error %v for a slow file", err)
+	}
+	for _, pair := range [][2][]byte{{nil, local}, {local, nil}} {
+		if err := unlocker.CheckCost(pair[0], pair[1]); !errors.Is(err, replica.ErrCorrupt) {
+			t.Errorf("error %v for a damaged file", err)
+		}
 	}
 }

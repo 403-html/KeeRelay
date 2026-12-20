@@ -36,8 +36,24 @@ func TestLimit(t *testing.T) {
 	if _, err := stopped.Allow().Limit(start); err != nil {
 		t.Errorf("error %v after the user allowed it", err)
 	}
-	state = state.Count(late)
-	if len(state.Replaced) != maxReplaced || !state.Replaced[maxReplaced-1].Equal(late) {
+}
+
+// TestDailyLimit sends one revision each hour.
+func TestDailyLimit(t *testing.T) {
+	now := time.Unix(1000000, 0)
+	var state State
+	for i := range maxDaily {
+		if _, err := state.Limit(now); err != nil {
+			t.Fatalf("download %d: %v", i, err)
+		}
+		state = state.Count(now)
+		now = now.Add(time.Hour)
+	}
+	if _, err := state.Limit(now); !errors.Is(err, ErrFlood) {
+		t.Errorf("error %v", err)
+	}
+	last := now.Add(dailyWindow)
+	if state = state.Count(last); len(state.Replaced) != maxDaily || !state.Replaced[maxDaily-1].Equal(last) {
 		t.Errorf("times %v", state.Replaced)
 	}
 }

@@ -28,6 +28,8 @@ const (
 	receivedExt = "-received" + backupExt
 	timeFormat  = "20060102T150405.000000000Z"
 	maxBackups  = 10
+	// maxReceived is more than the unchecked downloads of two days.
+	maxReceived = 50
 	maxDays     = 30
 	dayLength   = len("20060102")
 	dirMode     = 0o700
@@ -112,26 +114,38 @@ func (store Store) Replace(replacement replica.Replacement) error {
 	if err != nil {
 		return err
 	}
-	old, err := unchanged(path, replacement.OldSHA)
-	if err != nil {
+	if _, err := unchanged(path, replacement.OldSHA); err != nil {
 		return err
-	}
-	if err := store.backup(old, replacement); err != nil {
-		return fmt.Errorf("backup: %w", err)
 	}
 	return busy(atomicfile.WriteChecked(path, writer(replacement.Data), func(tmp *os.File) error {
 		if err := copyMode(path, tmp); err != nil {
 			return err
 		}
-		if replacement.WhenIdle {
-			if err := store.Idle(replacement.Path); err != nil {
-				return err
-			}
+		old, err := store.ready(path, replacement)
+		if err != nil {
+			return err
 		}
-		_, err := unchanged(path, replacement.OldSHA)
+		// The backup comes after the write, so a full disk makes no backup.
+		if err := store.backup(old, replacement.Received); err != nil {
+			return fmt.Errorf("backup: %w", err)
+		}
+		_, err = store.ready(path, replacement)
 		return err
 	}))
 }
+
+// ready returns the old data if the file can be replaced now.
+func (store Store) ready(path string, replacement replica.Replacement) ([]byte, error) {
+	if replacement.WhenIdle {
+		if err := store.Idle(replacement.Path); err != nil {
+			return nil, err
+		}
+	}
+	return unchanged(path, replacement.OldSHA)
+}
+
+// Keep makes a backup of a received version that is not the local file.
+func (store Store) Keep(data []byte) error { return store.backup(data, true) }
 
 // busy marks an error from a file that another program holds open.
 func busy(err error) error {
@@ -164,45 +178,64 @@ func copyMode(path string, tmp *os.File) error {
 	return os.Chmod(tmp.Name(), info.Mode().Perm())
 }
 
-// backup stores the old database and deletes old backups.
-func (store Store) backup(data []byte, replacement replica.Replacement) error {
+// backup stores an old database and deletes old backups. It does nothing
+// if the newest backup has the same data, for example after a failure.
+func (store Store) backup(data []byte, isReceived bool) error {
 	if err := os.MkdirAll(store.Backups, dirMode); err != nil {
 		return err
+	}
+	own, received, err := store.list()
+	if err != nil {
+		return err
+	}
+	sha := vault.Sum(data)
+	if all := append(slices.Clone(own), received...); len(all) > 0 && strings.Contains(slices.Max(all), sha) {
+		return nil
 	}
 	now := time.Now
 	if store.Now != nil {
 		now = store.Now
 	}
-	name := now().UTC().Format(timeFormat) + "-" + replacement.OldSHA + backupExt
-	if replacement.Received {
-		name = strings.TrimSuffix(name, backupExt) + receivedExt
+	ext := backupExt
+	if isReceived {
+		ext = receivedExt
 	}
+	name := now().UTC().Format(timeFormat) + "-" + sha + ext
 	if err := atomicfile.Write(filepath.Join(store.Backups, name), writer(data)); err != nil {
 		return err
 	}
 	return store.prune()
 }
 
-func (store Store) prune() error {
+// list returns the backups of the user and the received backups.
+func (store Store) list() (own, received []string, err error) {
 	entries, err := os.ReadDir(store.Backups)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		// The name of a temporary file starts with a dot.
+		if !strings.HasSuffix(name, backupExt) || len(name) <= dayLength || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if strings.HasSuffix(name, receivedExt) {
+			received = append(received, name)
+			continue
+		}
+		own = append(own, name)
+	}
+	return own, received, nil
+}
+
+// prune deletes old backups. A hostile server can send many revisions, so
+// these have their own limit.
+func (store Store) prune() error {
+	own, received, err := store.list()
 	if err != nil {
 		return err
 	}
-	// A hostile server can send many revisions. These have their own limit,
-	// so they cannot push out the versions of the user.
-	var own, received []string
-	for _, entry := range entries {
-		// The name of a temporary file starts with a dot.
-		if strings.HasSuffix(entry.Name(), backupExt) && len(entry.Name()) > dayLength &&
-			!strings.HasPrefix(entry.Name(), ".") {
-			if strings.HasSuffix(entry.Name(), receivedExt) {
-				received = append(received, entry.Name())
-				continue
-			}
-			own = append(own, entry.Name())
-		}
-	}
-	for _, name := range append(expired(own), expired(received)...) {
+	for _, name := range append(expired(own, maxBackups), expired(received, maxReceived)...) {
 		if err := os.Remove(filepath.Join(store.Backups, name)); err != nil {
 			return err
 		}
@@ -212,11 +245,11 @@ func (store Store) prune() error {
 
 // expired returns the backups to delete. It keeps the last backups, and
 // the first backup of each day. The names start with the time.
-func expired(names []string) []string {
+func expired(names []string, limit int) []string {
 	slices.Sort(names)
 	var first, rest []string
 	day := ""
-	for _, name := range names[:max(0, len(names)-maxBackups)] {
+	for _, name := range names[:max(0, len(names)-limit)] {
 		if name[:dayLength] == day {
 			rest = append(rest, name)
 			continue
