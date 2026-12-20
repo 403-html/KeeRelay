@@ -1,0 +1,153 @@
+# The sync daemon
+
+The daemon keeps your database and the server in sync without you. You
+continue to use your KeePass app. The daemon uses the settings and the
+sync rules of the [sync client](client.md).
+
+## Start the daemon
+
+1. Set up the device with `keerelay init`. See [client.md](client.md).
+2. Run `keerelay daemon install`. The daemon starts now and at each login.
+3. Run `keerelay status`. The daemon shows `synced`.
+
+| System | Service |
+| --- | --- |
+| Linux | A systemd user service in `~/.config/systemd/user`. |
+| macOS | A launch agent in `~/Library/LaunchAgents`. |
+| Windows | `install` does not support Windows yet. Use the Task Scheduler to run `keerelay daemon` at login. |
+
+- `keerelay daemon` runs the daemon in the foreground, for example for a
+  test.
+- If you move the `keerelay` program, run `keerelay daemon install` again.
+- On Linux, read the log with `journalctl --user -u keerelay`. Each start,
+  each new status and each completed sync has a line.
+- If you set `KEERELAY_CONFIG_DIR`, the service gets its own name. So each
+  linked vault can have its own daemon.
+
+## When the daemon syncs
+
+The daemon starts a sync after one of these events:
+
+| Event | How the daemon finds it |
+| --- | --- |
+| The local file changed | It watches the directory of the file. |
+| The server has a new revision | It keeps an event stream to the server open. |
+| The connection is back | It compares both sides after each reconnect. |
+| The device slept | The clock made a jump of more than 30 seconds. |
+| Nothing for some time | It compares both sides each 10 minutes, or each minute without an event stream. |
+
+Before a sync, the file must stay the same for 2 seconds. If a program
+writes the file for 30 seconds, the status is `waiting`.
+
+The daemon compares SHA-256 digests. So it ignores its own writes and a
+save without a change. An event from the server only starts a comparison.
+The daemon always asks the server for the latest revision.
+
+| Local file | Server | Action |
+| --- | --- | --- |
+| No change | No change | None |
+| Changed | No change | Upload |
+| No change | Changed | Download, if no program uses the file |
+| Changed | Changed | Three-way merge, if no program uses the file |
+| Conflict | Conflict | Wait for your choice |
+| Missing | Available | Stop. Run `keerelay init` to restore the file. |
+| Corrupt | Available | Stop. Do not upload. |
+
+If you delete the local file, the daemon never deletes data on the server.
+
+## Status
+
+`keerelay status` shows the status and the reason for it.
+
+| Status | Description | What you do |
+| --- | --- | --- |
+| `synced` | Both sides have the same revision. | Nothing. |
+| `synchronizing` | A transfer or a merge is in progress. | Nothing. |
+| `pending` | A sync starts soon. | Nothing. |
+| `offline` | The server is not available. Continue to work on the local file. | Nothing. |
+| `waiting` | Another program uses the file. | Close the database in the KeePass app. |
+| `locked` | A merge needs the master password. | Run `keerelay unlock`. |
+| `conflict` | Both sides changed the same data. | Select a version. See [client.md](client.md#resolve-conflicts). |
+| `paused` | You stopped the automatic sync. | Run `keerelay resume`. |
+| `error` | The sync failed. | Read the reason. |
+
+After a failure, the daemon tries again. The wait starts at 5 seconds and
+doubles each time, up to 5 minutes. In the status `locked`, the daemon
+waits for `unlock` or a change, and tries again each 10 minutes.
+
+The status, a pause and the conflicts stay after a restart.
+
+## Master password
+
+An upload and a download need no password. Only a merge does. The daemon
+never stores the password on the disk.
+
+1. Run `keerelay unlock`. The daemon checks the password with your
+   database and keeps it in memory.
+2. Run `keerelay lock` to remove the password. A restart also removes it.
+
+If the key is only a key file, run `keerelay unlock` and leave the password
+empty.
+
+The daemon never makes a core dump on Linux and macOS. But the operating
+system can write memory to the swap space or to the hibernation file. Go
+also cannot erase the password from memory at once. Encrypt the disk, or
+use `unlock` only for a merge.
+
+If another device changed the master key, the daemon stops. Run
+`keerelay sync` in a terminal. It asks for each password.
+
+## Password managers
+
+**Caution:** Let your KeePass app load the database again when the file
+changes. An app that does not do this can save old data over a downloaded
+revision. The daemon cannot see this without the password. It then uploads
+the old data as your change. The other changes stay only in the revisions
+on the server and in `backups`.
+
+- KeePassXC: keep "Automatically reload the database when modified
+  externally" on.
+- KeePass: if it asks at a save, select "Synchronize".
+- The daemon does not replace the file while there is a lock file, for
+  example `vault.kdbx.lock` or `.vault.kdbx.lock`. Not all apps make one.
+- A lock file can stay after a crash of the app. The status shows its
+  path. Make sure that the app is closed, and then delete the lock file.
+- `keerelay sync` does not look at the lock file, because you start it.
+
+## Commands
+
+| Command | Description |
+| --- | --- |
+| `daemon` | Run the daemon in the foreground. `-no-time` leaves out the time in the log. |
+| `daemon install` | Start the daemon now and at each login. |
+| `daemon uninstall` | Stop the daemon and remove the service. |
+| `daemon stop` | Stop the daemon until the next login. |
+| `pause`, `resume` | Stop or start the automatic sync. |
+| `unlock`, `lock` | Give the daemon the master password, or remove it. |
+
+All commands of the sync client also work while the daemon runs. Only one
+process at a time changes the sync state. A command waits up to 30 seconds
+for a sync of the daemon. After the command, the daemon looks at the new
+state.
+
+## Local connection
+
+The commands talk to the daemon through a Unix socket, also on Windows.
+Future clients use the same socket. The path is `daemon/daemon.sock` in the
+[configuration directory](client.md#files).
+
+- Only the user can open the directory and the socket.
+- On Linux and macOS, both sides also check the user of the other side.
+- A connection has one request and one response. Each is one line of JSON:
+
+```
+{"version":1,"command":"status"}
+{"version":1,"report":{"state":"synced","paused":false,"revision":42,"conflicts":0,"checked":"2026-12-20T10:00:00Z"}}
+```
+
+The commands are `status`, `sync`, `pause`, `resume`, `unlock`, `lock` and
+`stop`. `unlock` also has a `password`. A failed command has an `error`.
+
+Other programs of the same user can control the daemon. They can also read
+the memory and the files of the user, so the socket is not a protection
+against them. No response has database content or the password.

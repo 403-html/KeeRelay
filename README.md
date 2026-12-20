@@ -91,12 +91,16 @@ a certificate from a public CA, you do not need `-ca-file`.
 ### 3. Sync
 
 ```sh
-./keerelay sync
+./keerelay daemon install
+./keerelay status
 ```
 
-Run `sync` after you save the database, and before you edit it on another
-device. The background daemon is not ready yet. If both devices changed
-the same field, `sync` tells you how to select a version. See
+The daemon syncs after each save, and when another device has a new
+revision. Read the caution for
+[password managers](docs/daemon.md#password-managers) first. On Windows,
+start `keerelay daemon` yourself.
+
+To sync without the daemon, run `./keerelay sync`. See
 [docs/client.md](docs/client.md) for the settings and the conflicts.
 
 ## How it works
@@ -104,14 +108,13 @@ the same field, `sync` tells you how to select a version. See
 KeeRelay does not depend on a password manager. Your KeePass app opens
 and saves a normal `.kdbx` file. KeeRelay works around that file.
 
-This is the goal. Until the daemon is ready, `keerelay sync` does its work.
-
 1. A background daemon on each device watches the database. When you
    save, the daemon uploads the encrypted file.
 2. The Go server runs in Docker on a NAS or a private server. The server
    stores each revision and blocks concurrent writes.
 3. When another device saved a new revision, the daemon downloads it.
-   The daemon decrypts both files on the device and merges them.
+   If you also changed your file, the daemon decrypts both files on the
+   device and merges them. It asks for your master password for this.
 
 A device without a connection works on its own database. The daemon
 syncs the changes when the device is online again.
@@ -157,7 +160,7 @@ devices sync. Run the server on a network that you control, behind TLS.
 | Merge engine | Ready | [docs/merge.md](docs/merge.md) |
 | Sync server | Ready | [docs/server.md](docs/server.md) |
 | Sync client (CLI) | Ready | [docs/client.md](docs/client.md) |
-| Background daemon | Planned | |
+| Background daemon | Ready | [docs/daemon.md](docs/daemon.md) |
 | System tray client | Planned | |
 
 See [docs/architecture.md](docs/architecture.md) for the code layout.

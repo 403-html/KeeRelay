@@ -1,7 +1,8 @@
 # The sync client
 
 `keerelay` syncs one local `.kdbx` database with a KeeRelay server. It
-runs on Linux, Windows and macOS.
+runs on Linux, Windows and macOS. For an automatic sync, use the
+[daemon](daemon.md).
 
 ## Set up a device
 
@@ -199,7 +200,7 @@ Set the same key on both devices, and sync again.
 | --- | --- |
 | Device token | The credential store: Secret Service, macOS Keychain or Windows Credential Manager. |
 | Admin token | Not stored. `init` asks for it or reads `KEERELAY_ADMIN_TOKEN`. |
-| Master password | Not stored. The client asks for it or reads `KEERELAY_PASSWORD`. |
+| Master password | Not stored. The client asks for it or reads `KEERELAY_PASSWORD`. The daemon keeps it in memory after `unlock`. |
 
 - A token is never a flag or an argument.
 - If the standard input is not a terminal, the client reads one line for
@@ -218,12 +219,14 @@ directory. Use one directory for each linked vault.
 
 ```
 keerelay/
-  .lock          held by the running command
+  .lock          held by the running command or sync
   config.yaml    the settings, you can edit this file
   device.json    the server address and the device ID
   state.json     the path, digests, conflict UUIDs and choices
   snapshots/     the encrypted common ancestor and conflict revision
   backups/       the replaced databases, encrypted
+  daemon.json    the last status of the daemon
+  daemon/        the lock and the socket of the daemon
 ```
 
 Only the user can read these files. If other users can write to the
@@ -238,6 +241,7 @@ directory, the client stops.
 | `status` | Show the settings and the conflicts, without the server. |
 | `conflicts` | Show both versions of each conflict. |
 | `resolve <id>=local` | Select a version for a conflict. |
+| `daemon`, `pause`, `resume`, `unlock`, `lock` | Control the automatic sync. See [daemon.md](daemon.md). |
 | `reset` | Delete the token and the sync state. The database, the backups and `config.yaml` stay. |
 
 After a `reset`, ask the admin to revoke the device on the server.
