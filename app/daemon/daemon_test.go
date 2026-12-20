@@ -353,11 +353,11 @@ func TestReconnect(t *testing.T) {
 			t.Errorf("failures %v, want one", world.failed)
 		}
 		world.with(func() { world.opens = true })
-		world.wait(time.Minute)
-		// A new stream starts a sync, because events are possibly missing.
+		world.wait(2*time.Minute + time.Second)
+		// Without a stream, the last sync is too old. So there is one sync
+		// now, and one for the new stream.
 		send(t, world.closed, errBroken)
-		world.wantSyncs(world.wait(tick-time.Millisecond), 0)
-		world.wantSyncs(world.wait(time.Millisecond), 1)
+		world.wantSyncs(world.wait(3*tick), 2)
 		if len(world.failed) != 2 {
 			t.Errorf("failures %v, want two", world.failed)
 		}
@@ -622,4 +622,46 @@ func TestPauseWhileTheFileChanges(t *testing.T) {
 		}
 		world.wantSyncs(world.wait(0), 1)
 	})
+}
+
+// TestStreamsThatEndAtOnce checks the delays and the log for a server or a
+// proxy that closes each event stream.
+func TestStreamsThatEndAtOnce(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.start()
+		go func() {
+			for {
+				select {
+				case world.closed <- errBroken:
+				case <-t.Context().Done():
+					return
+				}
+			}
+		}()
+		// The delays are 5, 10, 20, 40 and then 60 seconds.
+		world.wait(5*time.Minute + time.Second)
+		if world.streams != 8 {
+			t.Errorf("%d streams, want 8", world.streams)
+		}
+		if !slices.Equal(world.failed, []string{"event stream"}) {
+			t.Errorf("failures %v, want one", world.failed)
+		}
+	})
+}
+
+// TestGoodStream checks the time after which a stream counts as good.
+func TestGoodStream(t *testing.T) {
+	for open, want := range map[time.Duration]int{time.Minute: 2, time.Minute - 1: 1} {
+		run(t, func(t *testing.T, world *world) {
+			world.start()
+			send(t, world.closed, errBroken)
+			world.wait(tick)
+			world.wait(open)
+			send(t, world.closed, errBroken)
+			world.wait(0)
+			if len(world.failed) != want {
+				t.Errorf("%s: failures %v, want %d", open, world.failed, want)
+			}
+		})
+	}
 }

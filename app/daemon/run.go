@@ -20,6 +20,8 @@ const (
 	maxJump = 30 * time.Second
 	// maxReconnect is the longest wait before a new event stream.
 	maxReconnect = time.Minute
+	// goodStream is the shortest time of a stream that works.
+	goodStream = time.Minute
 )
 
 // Run syncs until the context ends. Call it only once.
@@ -56,14 +58,17 @@ func (service *Service) sleep(ctx context.Context) {
 func (service *Service) follow(ctx context.Context) {
 	failures := 0
 	for ctx.Err() == nil {
+		start := time.Now()
 		err := service.config.Vault.Watch(ctx, func(number uint64) {
-			failures = 0
 			service.setLive(true)
 			service.hint(func(hints *hints) { hints.see(number) })
 		})
 		service.setLive(false)
 		if ctx.Err() != nil {
 			return
+		}
+		if time.Since(start) >= goodStream {
+			failures = 0
 		}
 		failures++
 		if failures == 1 {
