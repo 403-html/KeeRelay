@@ -152,22 +152,15 @@ devices sync. Run the server on a network that you control, behind TLS.
 
 ## Status
 
-Milestone 1, the KDBX merge engine, is a Go library and a command:
+| Part | Status | Documentation |
+| --- | --- | --- |
+| Merge engine | Ready | [docs/merge.md](docs/merge.md) |
+| Sync server | Ready | [docs/server.md](docs/server.md) |
+| Sync client (CLI) | Ready | [docs/client.md](docs/client.md) |
+| Background daemon | Planned | |
+| System tray client | Planned | |
 
-```sh
-export KEERELAY_PASSWORD='...'
-go run ./cmd/keerelay-merge -base base.kdbx -local home.kdbx -remote travel.kdbx
-```
-
-Milestone 2, the sync server, stores the encrypted revisions. It runs
-in Docker. See [docs/server.md](docs/server.md) for the steps.
-
-Milestone 3, the sync client, is the `keerelay` command. It syncs a local
-database and resolves conflicts. See [docs/client.md](docs/client.md).
-
-See [docs/merge.md](docs/merge.md) for the merge rules and the report format,
-[docs/server.md](docs/server.md) for the server and its API, and
-[docs/architecture.md](docs/architecture.md) for the code layout.
+See [docs/architecture.md](docs/architecture.md) for the code layout.
 
 ## Development
 
