@@ -171,3 +171,32 @@ func TestCreate(t *testing.T) {
 		t.Fatalf("data %q", data)
 	}
 }
+
+func TestIdle(t *testing.T) {
+	store, path := newFile(t)
+	link := filepath.Join(t.TempDir(), "link.kdbx")
+	must(t, os.Symlink(path, link))
+	must(t, store.Idle(link))
+	for _, lock := range append(LockFiles(path), LockFiles(link)...) {
+		must(t, os.WriteFile(lock, nil, 0o600))
+		if err := store.Idle(link); !errors.Is(err, replica.ErrBusy) {
+			t.Errorf("error %v with the lock file %s", err, lock)
+		}
+		must(t, os.Remove(lock))
+	}
+}
+
+func TestStamp(t *testing.T) {
+	store, path := newFile(t)
+	before := store.Stamp(path)
+	if before == "" || store.Stamp(path) != before {
+		t.Fatalf("stamp %q is not stable", before)
+	}
+	must(t, os.Chtimes(path, time.Time{}, time.Unix(1, 0)))
+	if store.Stamp(path) == before {
+		t.Error("the stamp did not change")
+	}
+	if got := store.Stamp(path + ".missing"); got != "" {
+		t.Errorf("stamp %q of a missing file", got)
+	}
+}

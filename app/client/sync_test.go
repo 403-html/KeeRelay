@@ -4,6 +4,7 @@
 package client_test
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	gkp "github.com/tobischo/gokeepasslib/v3"
 
+	"github.com/403-html/keerelay/adapter/dbfile"
 	"github.com/403-html/keerelay/adapter/kdbxfile"
 	"github.com/403-html/keerelay/app/client"
 	"github.com/403-html/keerelay/core/replica"
@@ -350,4 +352,75 @@ func (dev *device) askBoth() {
 			gkp.NewPasswordCredentials(password), gkp.NewPasswordCredentials(newPassword),
 		}, nil
 	}}
+}
+
+func TestBusyDatabase(t *testing.T) {
+	home, travel := pair(t)
+	lock := dbfile.LockFiles(home.path)[0]
+	must(t, os.WriteFile(lock, nil, fileMode))
+	idle := client.Options{Background: true}
+	// An upload does not change the file, so it is safe.
+	home.edit(add("bank"))
+	result, err := home.service.Sync(context.Background(), idle)
+	must(t, err)
+	if !slices.Equal(result.Operations, []replica.Operation{replica.Upload}) {
+		t.Fatalf("operations %v", result.Operations)
+	}
+	travel.sync()
+	travel.edit(add("shop"))
+	travel.sync()
+	for _, change := range []func(){func() {}, func() { home.edit(add("news")) }} {
+		change()
+		before := home.bytes()
+		_, err = home.service.Sync(context.Background(), idle)
+		wantErr(t, err, replica.ErrBusy)
+		if !bytes.Equal(home.bytes(), before) || home.remote.calls["download"] != 0 {
+			t.Fatal("the sync used the remote database")
+		}
+	}
+	// The user starts this sync, so it does not look at the lock file.
+	home.sync()
+	if home.field("shop", "Title") != "shop" {
+		t.Fatal("the remote change is missing")
+	}
+}
+
+func TestInSync(t *testing.T) {
+	home, _ := pair(t)
+	check := func(name string, service client.Service, number uint64, want bool) {
+		t.Helper()
+		if got := service.InSync(number); got != want {
+			t.Errorf("%s: %t, want %t", name, got, want)
+		}
+	}
+	check("no change", home.service, 0, true)
+	check("same revision", home.service, 1, true)
+	check("new revision", home.service, 2, false)
+	other := home.service
+	other.Server = "https://two"
+	check("other server", other, 0, false)
+	other = home.service
+	other.Database = filepath.Join(home.dir, "copy.kdbx")
+	must(t, os.WriteFile(other.Database, home.bytes(), fileMode))
+	check("other path", other, 0, false)
+	before := home.bytes()
+	home.edit(add("bank"))
+	check("local change", home.service, 0, false)
+	home.write(before)
+	check("change is gone", home.service, 0, true)
+	must(t, os.Remove(home.path))
+	check("missing file", home.service, 0, false)
+	home.write(before)
+	must(t, home.store.Delete())
+	check("no link", home.service, 0, false)
+}
+
+func TestBackgroundDoesNotWait(t *testing.T) {
+	home, _ := pair(t)
+	home.remote.before["latest"] = func() error { return replica.ErrUnavailable }
+	_, err := home.service.Sync(context.Background(), client.Options{Background: true})
+	wantErr(t, err, replica.ErrUnavailable)
+	if len(home.delays) != 0 {
+		t.Fatalf("delays %v, want none", home.delays)
+	}
 }

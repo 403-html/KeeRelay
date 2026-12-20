@@ -32,6 +32,10 @@ type Options struct {
 	AcceptRevision uint64
 	// AcceptKey accepts a master key that another device changed.
 	AcceptKey bool
+	// Background is for a sync that the user did not start. It does not
+	// replace a database that a password manager has open. After a network
+	// failure it ends, because the caller has its own schedule.
+	Background bool
 }
 
 // Result is the outcome of a sync. It has no database content.
@@ -72,7 +76,7 @@ func (service Service) Sync(ctx context.Context, opts Options) (Result, error) {
 		if err == nil {
 			continue
 		}
-		if !retryable(err) {
+		if !opts.retryable(err) {
 			break
 		}
 		if err := service.Pause(ctx, delay); err != nil {
@@ -85,6 +89,20 @@ func (service Service) Sync(ctx context.Context, opts Options) (Result, error) {
 		last = vault.ErrStale
 	}
 	return run.result, last
+}
+
+// InSync reports if the local database is the last synced revision, and
+// if the number is that revision. The number 0 is not compared.
+func (service Service) InSync(number uint64) bool {
+	state, err := service.States.Load()
+	if err != nil || state.Server != service.Server || state.Database != service.Database {
+		return false
+	}
+	if number != 0 && number != state.Base.Revision {
+		return false
+	}
+	data, err := service.Files.Read(service.Database)
+	return err == nil && vault.Sum(data) == state.Base.SHA256
 }
 
 // checkPath accepts a new path only for the same database. Otherwise the
@@ -138,7 +156,10 @@ func (service Service) checkSame(state replica.State, data []byte) error {
 	return nil
 }
 
-func retryable(err error) bool {
+func (opts Options) retryable(err error) bool {
+	if opts.Background && errors.Is(err, replica.ErrUnavailable) {
+		return false
+	}
 	return slices.ContainsFunc([]error{
 		vault.ErrStale, replica.ErrUnavailable, replica.ErrLocalChanged,
 	}, func(target error) bool { return errors.Is(err, target) })
@@ -175,6 +196,9 @@ func (run *syncRun) step(ctx context.Context) (bool, error) {
 	}
 	run.dropOldConflict(src)
 	if err := run.checkOldData(operation, src.latest); err != nil {
+		return false, err
+	}
+	if err := run.checkIdle(operation); err != nil {
 		return false, err
 	}
 	switch operation {
@@ -230,6 +254,14 @@ func (run *syncRun) checkOldData(operation replica.Operation, latest vault.Revis
 	}
 	run.state = run.state.Forget(latest.SHA256)
 	return nil
+}
+
+// checkIdle stops before a download if the local file must not change now.
+func (run *syncRun) checkIdle(operation replica.Operation) error {
+	if !run.opts.Background || operation != replica.Download && operation != replica.Merge {
+		return nil
+	}
+	return run.service.Files.Idle(run.state.Database)
 }
 
 func (run *syncRun) dropOldConflict(src sources) {

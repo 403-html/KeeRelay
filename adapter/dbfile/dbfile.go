@@ -23,6 +23,7 @@ import (
 // Names and limits of the backups.
 const (
 	backupExt  = ".kdbx"
+	lockExt    = ".lock"
 	timeFormat = "20060102T150405.000000000Z"
 	maxBackups = 10
 	maxDays    = 30
@@ -44,7 +45,40 @@ func (store Store) Read(path string) ([]byte, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%w: %s", replica.ErrMissing, path)
 	}
-	return data, err
+	return data, busy(err)
+}
+
+// Idle returns replica.ErrBusy if there is a lock file of a password
+// manager. KeePass and KeePassXC use different names for it.
+func (store Store) Idle(path string) error {
+	paths := []string{path}
+	if target, err := filepath.EvalSymlinks(path); err == nil && target != path {
+		paths = append(paths, target)
+	}
+	for _, name := range paths {
+		for _, lock := range LockFiles(name) {
+			if _, err := os.Lstat(lock); err == nil {
+				return fmt.Errorf("%w: there is a lock file %s", replica.ErrBusy, lock)
+			}
+		}
+	}
+	return nil
+}
+
+// LockFiles returns the possible lock files of a database.
+func LockFiles(path string) []string {
+	dir, name := filepath.Split(path)
+	return []string{path + lockExt, filepath.Join(dir, "."+name+lockExt)}
+}
+
+// Stamp returns a text that changes when a program writes the file. It is
+// empty if there is no file.
+func (store Store) Stamp(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d-%d", info.Size(), info.ModTime().UnixNano())
 }
 
 // Create writes a new database. It never replaces a file.
@@ -83,13 +117,21 @@ func (store Store) Replace(path, oldSHA string, data []byte) error {
 	if err := store.backup(old, oldSHA); err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
-	return atomicfile.WriteChecked(path, writer(data), func(tmp *os.File) error {
+	return busy(atomicfile.WriteChecked(path, writer(data), func(tmp *os.File) error {
 		if err := copyMode(path, tmp); err != nil {
 			return err
 		}
 		_, err := unchanged(path, oldSHA)
 		return err
-	})
+	}))
+}
+
+// busy marks an error from a file that another program holds open.
+func busy(err error) error {
+	if err != nil && inUse(err) {
+		return fmt.Errorf("%w: %w", replica.ErrBusy, err)
+	}
+	return err
 }
 
 // unchanged returns the data of the file if it still has the digest.

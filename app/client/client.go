@@ -34,6 +34,8 @@ type Files interface {
 	// Replace makes a backup and replaces the file. It returns
 	// replica.ErrLocalChanged if the digest of the old file is not oldSHA.
 	Replace(path, oldSHA string, data []byte) error
+	// Idle returns replica.ErrBusy if a password manager has the file open.
+	Idle(path string) error
 }
 
 // States is the port for the sync state and the encrypted snapshots.
