@@ -9,7 +9,8 @@ merge.
 
 1. Go to the `deploy` directory.
 2. Put a TLS certificate and its key in `certs/cert.pem` and
-   `certs/key.pem`.
+   `certs/key.pem`. The container runs as user 65532. Run
+   `sudo chown 65532 certs/key.pem`, so that it can read the key.
 3. Make an admin token with 32 or more characters:
    `openssl rand -base64 32 > admin-token.txt`.
 4. Change `keerelay.yaml` if necessary.
@@ -57,6 +58,9 @@ admin token, the device endpoints are off.
 
 Each device has its own token. The server keeps only the SHA-256 digest
 of the token. It shows the token one time, when it registers the device.
+
+The `keerelay` client registers its device with `keerelay init`. See
+[client.md](client.md). To register a device without the client:
 
 1. Register a device with the admin token:
 

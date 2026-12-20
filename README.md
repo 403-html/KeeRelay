@@ -19,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="#quick-start">Quick start</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#merges-and-conflicts">Merges and conflicts</a> ·
   <a href="#security-model">Security model</a> ·
@@ -35,10 +36,75 @@
 > [!NOTE]
 > KeeRelay is in early development. Do not use it for real passwords yet.
 
+## Quick start
+
+### 1. Start the server
+
+You need Docker on the server. Replace `nas.local` with the host name of
+your server.
+
+```sh
+git clone https://github.com/403-html/keerelay.git
+cd keerelay/deploy
+
+# Make the admin token and a certificate.
+openssl rand -base64 32 > admin-token.txt
+mkdir certs
+openssl req -x509 -newkey rsa:3072 -nodes -days 365 \
+  -subj "/CN=nas.local" -addext "subjectAltName=DNS:nas.local" \
+  -keyout certs/key.pem -out certs/cert.pem
+
+# The server runs as user 65532 and must read the key.
+sudo chown 65532 certs/key.pem
+
+docker compose up -d
+docker compose ps     # the status is "healthy"
+```
+
+If you have a certificate from a public CA, put it in `certs/` and skip
+`openssl req`. See [docs/server.md](docs/server.md) for a reverse proxy
+and all settings.
+
+### 2. Connect a device
+
+You need Go on the device. Build the client:
+
+```sh
+git clone https://github.com/403-html/keerelay.git
+cd keerelay
+go build -o keerelay ./cmd/keerelay
+```
+
+Copy `deploy/certs/cert.pem` from the server to the device. Then run:
+
+```sh
+./keerelay init -server https://nas.local:8443 -ca-file cert.pem ~/vault.kdbx
+```
+
+Paste the token from `admin-token.txt` when the command asks for it. With
+a certificate from a public CA, you do not need `-ca-file`.
+
+- On the first device, `init` uploads your database.
+- On each other device, run the same command. `init` downloads the
+  database to the path.
+
+### 3. Sync
+
+```sh
+./keerelay sync
+```
+
+Run `sync` after you save the database, and before you edit it on another
+device. The background daemon is not ready yet. If both devices changed
+the same field, `sync` tells you how to select a version. See
+[docs/client.md](docs/client.md) for the settings and the conflicts.
+
 ## How it works
 
 KeeRelay does not depend on a password manager. Your KeePass app opens
 and saves a normal `.kdbx` file. KeeRelay works around that file.
+
+This is the goal. Until the daemon is ready, `keerelay sync` does its work.
 
 1. A background daemon on each device watches the database. When you
    save, the daemon uploads the encrypted file.
@@ -95,6 +161,9 @@ go run ./cmd/keerelay-merge -base base.kdbx -local home.kdbx -remote travel.kdbx
 
 Milestone 2, the sync server, stores the encrypted revisions. It runs
 in Docker. See [docs/server.md](docs/server.md) for the steps.
+
+Milestone 3, the sync client, is the `keerelay` command. It syncs a local
+database and resolves conflicts. See [docs/client.md](docs/client.md).
 
 See [docs/merge.md](docs/merge.md) for the merge rules and the report format,
 [docs/server.md](docs/server.md) for the server and its API, and
