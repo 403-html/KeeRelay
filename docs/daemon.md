@@ -55,6 +55,28 @@ The daemon always asks the server for the latest revision.
 
 If you delete the local file, the daemon never deletes data on the server.
 
+## Extra checks
+
+Nobody looks at a sync of the daemon. So it has more checks than
+`keerelay sync`. If a check stops the daemon, the status is `error` or
+`locked`. Examine the database, and then run `keerelay sync` to accept the
+change.
+
+| Check | Without the password | With the password |
+| --- | --- | --- |
+| Upload of another database | Not found | Stops |
+| Upload of an old revision, for example a copied backup | Stops | Stops |
+| Upload of a damaged KDBX 3 file | Stops if the file has less than half of its size | Stops |
+| Download of a damaged file or another database | Not found | Stops |
+| Many downloads | Stops after 3 downloads in 10 minutes | No limit |
+
+Run `keerelay unlock` for the best protection. It also removes the limit
+for downloads. You need this if another device saves the database often.
+The daemon always stops for a damaged KDBX 4 file.
+
+After an event of the server, the daemon waits at least 5 seconds after
+the last sync. After a failure, events do not make the wait shorter.
+
 ## Status
 
 `keerelay status` shows the status and the reason for it.
@@ -69,7 +91,7 @@ If you delete the local file, the daemon never deletes data on the server.
 | `locked` | A merge needs the master password. | Run `keerelay unlock`. |
 | `conflict` | Both sides changed the same data. | Select a version. See [client.md](client.md#resolve-conflicts). |
 | `paused` | You stopped the automatic sync. | Run `keerelay resume`. |
-| `error` | The sync failed. | Read the reason. |
+| `error` | The sync failed, or an [extra check](#extra-checks) stopped it. | Read the reason. |
 
 After a failure, the daemon tries again. The wait starts at 5 seconds and
 doubles each time, up to 5 minutes. In the status `locked`, the daemon
@@ -89,7 +111,7 @@ never stores the password on the disk.
 If the key is only a key file, run `keerelay unlock` and leave the password
 empty.
 
-The daemon never makes a core dump on Linux and macOS. But the operating
+The daemon turns off core dumps on Linux and macOS. But the operating
 system can write memory to the swap space or to the hibernation file. Go
 also cannot erase the password from memory at once. Encrypt the disk, or
 use `unlock` only for a merge.
@@ -110,6 +132,8 @@ on the server and in `backups`.
 - KeePass: if it asks at a save, select "Synchronize".
 - The daemon does not replace the file while there is a lock file, for
   example `vault.kdbx.lock` or `.vault.kdbx.lock`. Not all apps make one.
+  It looks again directly before it replaces the file. A very short time
+  remains.
 - A lock file can stay after a crash of the app. The status shows its
   path. Make sure that the app is closed, and then delete the lock file.
 - `keerelay sync` does not look at the lock file, because you start it.
@@ -138,6 +162,9 @@ Future clients use the same socket. The path is `daemon/daemon.sock` in the
 
 - Only the user can open the directory and the socket.
 - On Linux and macOS, both sides also check the user of the other side.
+- **Caution:** On Windows, there is no such check. Keep the configuration
+  directory in your user profile. If `KEERELAY_CONFIG_DIR` is a directory
+  that other users can change, they can get the password from `unlock`.
 - A connection has one request and one response. Each is one line of JSON:
 
 ```

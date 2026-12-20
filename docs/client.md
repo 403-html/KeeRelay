@@ -101,6 +101,9 @@ The client stores the conflict, also for the next start.
    keerelay resolve -all local
    ```
 
+   `resolve` accepts a choice only after `conflicts` showed you the current
+   conflicts. If they changed in the meantime, run `conflicts` again.
+
 3. Run `keerelay sync`. It merges with your choices and uploads the result.
 
 The rejected version goes into the history of the entry. If you select
@@ -118,13 +121,16 @@ conflict needs no choice, and the client reports it.
 
 - The client makes a backup before each replacement. It keeps the last 10
   backups in the `backups` directory. It also keeps the first backup of
-  each day, for the last 30 days with a backup.
+  each day, for the last 30 days with a backup. The name of a downloaded
+  version ends with `-received`. These versions have their own limits, so
+  they do not push out the versions that you made.
 - It writes a temporary file, syncs it and renames it.
 - It reads the local file again directly before the rename. If another
   program changed the file, the client keeps the file and starts again.
   A very short time between this check and the rename remains.
-- It never uploads a file that is not a complete KDBX 3 or 4 file. It
-  never replaces the local file with such a revision.
+- It never uploads a file that is not a complete KDBX 4 file. It never
+  replaces the local file with such a revision. For KDBX 3, it finds only
+  some truncated files without the password.
 - A missing local file is an error, not a deletion. To get the file back,
   run `keerelay init`. It restores the file from the last sync and then
   syncs it.
@@ -144,7 +150,7 @@ other damage.
 A server cannot read the database, but it can send a wrong file. The
 client has these protections:
 
-- It remembers the digests of the last 1000 synced revisions. If one of
+- It remembers the digests of the last 10000 synced revisions. If one of
   them comes back as a new revision, the client stops. After a planned
   restore on the server, run `keerelay sync -accept-revision <number>`.
 - It accepts a new master key from the server in a merge only with
