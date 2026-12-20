@@ -75,22 +75,19 @@ func (client Client) Restore(ctx context.Context, number uint64, digest string) 
 	return client.run(ctx, Request{Command: Restore, Revision: number, SHA256: digest})
 }
 
-// Devices returns the devices of the server. The daemon sends the admin
-// token only if the server is still the server in the settings.
-func (client Client) Devices(ctx context.Context, server, adminToken string) ([]vault.Device, error) {
-	response, err := client.send(ctx, Request{Command: Devices, Server: server, Token: adminToken})
-	return response.Devices, err
-}
-
-// Revoke revokes a device. The server is the one of the Devices call.
-func (client Client) Revoke(ctx context.Context, server, adminToken, deviceID string) error {
-	return client.run(ctx, Request{Command: Revoke, Server: server, Token: adminToken, DeviceID: deviceID})
+// Others returns the number of other active devices on the server.
+func (client Client) Others(ctx context.Context) (int, error) {
+	response, err := client.send(ctx, Request{Command: Others})
+	if err != nil || response.Others == nil {
+		return 0, err
+	}
+	return *response.Others, nil
 }
 
 // Connect changes the settings and links the database. It returns
-// replica.ErrNoToken if it needs a token.
-func (client Client) Connect(ctx context.Context, server, database, token string) error {
-	return client.run(ctx, Request{Command: Connect, Server: server, Database: database, Token: token})
+// replica.ErrNoToken if it needs a code.
+func (client Client) Connect(ctx context.Context, server, database, code, caFile string) error {
+	return client.run(ctx, Request{Command: Connect, Server: server, Database: database, Code: code, CAFile: caFile})
 }
 
 func (client Client) run(ctx context.Context, request Request) error {
@@ -100,4 +97,25 @@ func (client Client) run(ctx context.Context, request Request) error {
 
 func (client Client) send(ctx context.Context, request Request) (Response, error) {
 	return Exchange(ctx, client.Dir, request)
+}
+
+// Copies returns the names of the other copies. With a name, the main
+// daemon first makes that copy and starts its daemon.
+func (client Client) Copies(ctx context.Context, add string) ([]string, error) {
+	response, err := client.send(ctx, Request{Command: Copies, Copy: add})
+	return response.Copies, err
+}
+
+// RemoveCopy stops the daemon of a copy and deletes its settings. The
+// copy must leave the server first.
+func (client Client) RemoveCopy(ctx context.Context, name string) error {
+	_, err := client.send(ctx, Request{Command: Copies, Copy: name, Remove: true})
+	return err
+}
+
+// Leave revokes the copy on the server and forgets it. The warning tells
+// if the server did not revoke it.
+func (client Client) Leave(ctx context.Context) (string, error) {
+	response, err := client.send(ctx, Request{Command: Leave})
+	return response.Warning, err
 }

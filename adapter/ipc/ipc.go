@@ -45,15 +45,16 @@ const (
 	Resolve   = "resolve"
 	Revisions = "revisions"
 	Restore   = "restore"
-	Devices   = "devices"
-	Revoke    = "revoke"
+	Others    = "others"
+	Copies    = "copies"
+	Leave     = "leave"
 	Connect   = "connect"
 )
 
 // slow commands wait for a change, for a key derivation or for the server.
 var slow = map[string]bool{
 	Unlock: true, Wait: true, Conflicts: true, Resolve: true, Revisions: true,
-	Restore: true, Devices: true, Revoke: true, Connect: true,
+	Restore: true, Others: true, Connect: true, Copies: true, Leave: true,
 }
 
 // DirName is the directory of the socket in the configuration directory.
@@ -97,12 +98,16 @@ type Request struct {
 	Revision uint64 `json:"revision,omitempty"`
 	// SHA256 is the digest of the revision that the user saw.
 	SHA256 string `json:"sha256,omitempty"`
-	// Token is the admin token. For Connect, it can be a device token.
-	Token string `json:"token,omitempty"`
-	// DeviceID is only for Revoke.
-	DeviceID string `json:"device_id,omitempty"`
-	// Server is the server that gets the token. For Connect, Server and
-	// Database are the new settings. Empty means no change there.
+	// Code registers this device, only for Connect.
+	Code string `json:"code,omitempty"`
+	// CAFile is a certificate of the server, only for Connect.
+	CAFile string `json:"ca_file,omitempty"`
+	// Copy is a new copy for Copies, or with Remove, a copy to remove.
+	// Only the main daemon has this command.
+	Copy   string `json:"copy,omitempty"`
+	Remove bool   `json:"remove,omitempty"`
+	// Server and Database are the new settings, only for Connect. Empty
+	// means no change there.
 	Server   string `json:"server,omitempty"`
 	Database string `json:"database,omitempty"`
 }
@@ -120,7 +125,12 @@ type Response struct {
 	// Conflicts have titles and user names, but no secret value.
 	Conflicts []merge.Comparison `json:"conflicts,omitempty"`
 	Revisions []vault.Revision   `json:"revisions,omitempty"`
-	Devices   []vault.Device     `json:"devices,omitempty"`
+	// Warning tells what a command could not do, for example a revoke.
+	Warning string `json:"warning,omitempty"`
+	// Copies are the names of the other copies on this computer.
+	Copies []string `json:"copies,omitempty"`
+	// Others is the number of other active devices.
+	Others *int `json:"others,omitempty"`
 }
 
 // Check returns an error if the client cannot get the response.

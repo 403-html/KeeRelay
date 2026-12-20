@@ -15,7 +15,8 @@ command to the daemon through the [local connection](daemon.md#local-connection)
 2. Start `keerelay-tray`.
 3. If the menu shows **Start the daemon**, click it.
 4. If the menu shows **Set up this device…**, click it. The dialogs ask for
-   the server address, the database and a token.
+   the server address, a code and the database. To get a code, see
+   [Devices](server.md#devices).
 5. To see the icon after each login, click **Settings** and then **Show
    this icon at login**.
 
@@ -40,7 +41,7 @@ Each status has its own glyph. The color is only an addition.
 | ✓ | Blue | `synced` |
 | ↻ | Blue | `synchronizing` or `pending` |
 | … | Blue | `waiting` |
-| – | Gray | `offline` |
+| – | Gray | `offline`, `away` (shown as "File not there"), or the device is not set up. |
 | ‖ | Gray | `paused` |
 | ■ | Gray | The daemon does not run. |
 | Padlock | Amber | `locked` |
@@ -69,11 +70,22 @@ you, the next line has the one action for it:
 | Automatic sync | The mark shows that the automatic sync is on. Click it to stop or start the automatic sync. |
 | Open database | Open the file with the default program for `.kdbx`. |
 | History… | Show the old revisions and restore one. |
-| Settings, Server connection… | Change the server address or the token in one form. |
-| Settings, Devices… | Show and revoke devices. If there is no admin token from the form, this asks for it. |
+| Settings, Server connection… | Change the server address, or connect with a code. If the system does not trust the certificate of the server, the form asks for its file, for example `cert.pem`. |
 | Settings, Edit the settings file | Open `config.yaml`, for example for a key file. |
-| Settings, Forget the password and the token | Remove the master password from the daemon, and the admin token from the tray client. |
-| Diagnostics… | Show the full status. You can copy the text. |
+| Settings, Forget the password | Remove the master password from the daemon. |
+| Settings, Add a copy… | Add another copy of the vault on this computer, for example on a USB drive. It asks for the file and a code. |
+| Settings, Remove this copy… | Revoke the selected copy on the server and forget its settings. The database file stays. |
+| Diagnostics… | Show the full status, with the number of other devices on the server. You can copy the text. |
+
+While the menu shows **Set up this device…**, the settings show only
+**Diagnostics…** and the items for the login. The items that need a
+server are off.
+
+With more than one [copy](client.md#copies), the menu starts with one line
+for each copy, for example "usb: File not there". Click a line to select
+the copy. The other items act on the selected copy. The icon shows the
+copy that needs you most, and a notification starts with the name of the
+copy. The main settings have no line after you remove their copy.
 
 For an [extra check](daemon.md#extra-checks) that stopped the sync, the
 menu has no action. Read the reason in the diagnostics. To accept the
@@ -124,9 +136,8 @@ sync. A notification has no name and no path.
 
 ## Security
 
-- The dialogs give the master password and the tokens to the tray client.
-  It sends them to the daemon and never writes them to the disk. It keeps
-  a valid admin token in memory until you quit, for this server only. It
+- The dialogs give the master password and the code to the tray client.
+  It sends them to the daemon and never writes them to the disk. It
   turns off core dumps on Linux and macOS.
 - On Linux, other users can read the arguments of each process. So the
   text of a conflict, an error or the diagnostics goes to `zenity` through

@@ -142,8 +142,15 @@ func (api *API) revision(writer http.ResponseWriter, request *http.Request, devi
 	api.fail(writer, request, err)
 }
 
+// selfJSON is the device that asks, with the number of other active
+// devices. A device does not get the names of other devices.
+type selfJSON struct {
+	deviceJSON
+	Others int `json:"others"`
+}
+
 func (api *API) self(writer http.ResponseWriter, _ *http.Request, device vault.Device) {
-	writeJSON(writer, http.StatusOK, deviceBody(device))
+	writeJSON(writer, http.StatusOK, selfJSON{deviceBody(device), api.config.Vault.Others(device.DeviceID)})
 }
 
 // baseJSON is the body of PUT /v1/device/base.

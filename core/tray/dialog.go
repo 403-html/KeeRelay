@@ -20,7 +20,7 @@ type Question struct {
 }
 
 // Connection is the form for the server. Both values can be empty.
-type Connection struct{ Server, Token string }
+type Connection struct{ Server, Code string }
 
 // List lets the user select one line.
 type List struct {

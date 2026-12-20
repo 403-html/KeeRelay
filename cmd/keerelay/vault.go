@@ -258,14 +258,19 @@ func (shared *sharedTransport) get(caPEM []byte) (http.RoundTripper, error) {
 type daemonLog struct{ logger *slog.Logger }
 
 // newLog returns a log. The journal of systemd has its own times.
-func newLog(out io.Writer, noTime bool) daemonLog {
+// newLog returns the log of a daemon. The lines of a copy have its name.
+func newLog(out io.Writer, noTime bool, copyName string) daemonLog {
 	opts := &slog.HandlerOptions{ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
 		if noTime && len(groups) == 0 && attr.Key == slog.TimeKey {
 			return slog.Attr{}
 		}
 		return attr
 	}}
-	return daemonLog{slog.New(slog.NewTextHandler(out, opts))}
+	logger := slog.New(slog.NewTextHandler(out, opts))
+	if copyName != "" {
+		logger = logger.With(slog.String("copy", copyName))
+	}
+	return daemonLog{logger}
 }
 
 // Started records the start of the daemon.

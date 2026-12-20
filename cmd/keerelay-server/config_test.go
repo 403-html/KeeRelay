@@ -84,33 +84,6 @@ func TestLoadConfigRejects(t *testing.T) {
 	}
 }
 
-func TestAdminToken(t *testing.T) {
-	long := strings.Repeat("k", minAdminToken)
-	env := map[string]string{envAdminToken: " " + long + "\n"}
-	if token, err := adminToken(func(key string) string { return env[key] }); err != nil || token != long {
-		t.Fatalf("adminToken() = %q, %v", token, err)
-	}
-	file := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(file, []byte(long+"-file\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	env[envAdminFile] = file
-	if token, _ := adminToken(func(key string) string { return env[key] }); token != long+"-file" {
-		t.Fatalf("adminToken() from a file = %q", token)
-	}
-	env = map[string]string{envAdminToken: "short"}
-	if _, err := adminToken(func(key string) string { return env[key] }); err == nil {
-		t.Fatal("adminToken() accepted a short token")
-	}
-	env = map[string]string{envAdminFile: filepath.Join(t.TempDir(), "missing")}
-	if _, err := adminToken(func(key string) string { return env[key] }); err == nil {
-		t.Fatal("adminToken() accepted a missing file")
-	}
-	if token, err := adminToken(func(string) string { return "" }); token != "" || err != nil {
-		t.Fatalf("adminToken() without a token = %q, %v", token, err)
-	}
-}
-
 // roundTrip is an http.RoundTripper from a function, without a network.
 type roundTrip func(*http.Request) (*http.Response, error)
 

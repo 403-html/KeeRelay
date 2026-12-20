@@ -82,7 +82,9 @@ func TestRevokeClosesTheStream(t *testing.T) {
 	server := newTestServer(t, t.TempDir())
 	phoneID, phone := server.register("phone")
 	reader, done := server.stream(context.Background(), phone)
-	server.want(call{method: "DELETE", path: "/v1/devices/" + phoneID, token: testAdmin}, http.StatusNoContent)
+	if err := server.owner().Revoke(phoneID); err != nil {
+		t.Fatal(err)
+	}
 	go func() { _, _ = io.Copy(io.Discard, reader) }()
 	<-done
 }

@@ -9,7 +9,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/403-html/keerelay/adapter/httpclient"
 	"github.com/403-html/keerelay/adapter/ipc"
 	"github.com/403-html/keerelay/adapter/kdbxfile"
 	"github.com/403-html/keerelay/app/client"
@@ -30,6 +29,8 @@ type desk struct {
 	service *daemon.Service
 	stop    func()
 	started time.Time
+	// copySet is nil in the daemon of a copy.
+	copySet *copySet
 }
 
 // answer runs one command and puts its data into the response.
@@ -68,7 +69,7 @@ var answers = map[string]answer{
 	},
 	ipc.Health: desk.health, ipc.Conflicts: desk.conflicts, ipc.Resolve: desk.resolve,
 	ipc.Revisions: desk.revisions, ipc.Restore: desk.restore,
-	ipc.Devices: desk.devices, ipc.Revoke: desk.revoke, ipc.Connect: desk.connect,
+	ipc.Others: desk.others, ipc.Connect: desk.connect, ipc.Copies: desk.copies, ipc.Leave: desk.leave,
 }
 
 // handle implements ipc.Handler.
@@ -183,34 +184,23 @@ func (desk desk) restore(ctx context.Context, request ipc.Request, _ *ipc.Respon
 	})
 }
 
-func (desk desk) devices(ctx context.Context, request ipc.Request, response *ipc.Response) error {
-	server, err := desk.admin(request.Server)
-	if err != nil {
-		return err
-	}
-	response.Devices, err = server.Devices(ctx, request.Token)
-	return err
-}
-
-func (desk desk) revoke(ctx context.Context, request ipc.Request, _ *ipc.Response) error {
-	server, err := desk.admin(request.Server)
-	if err != nil {
-		return err
-	}
-	return server.Revoke(ctx, request.Token, request.DeviceID)
-}
-
-// admin returns a connection for the calls with the admin token. The token
-// is for one server, and the settings possibly have another one now.
-func (desk desk) admin(expected string) (*httpclient.Client, error) {
+// others returns the number of other active devices on the server.
+func (desk desk) others(ctx context.Context, _ ipc.Request, response *ipc.Response) error {
 	config, err := desk.program.config()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if address, err := httpclient.Address(expected); err != nil || address != config.Server {
-		return nil, replica.ErrOtherServer
+	token, err := desk.program.account().Token(config.Server)
+	if err != nil {
+		return err
 	}
-	return desk.program.connect(config, "")
+	server, err := desk.program.connect(config, token)
+	if err != nil {
+		return err
+	}
+	count, err := server.Others(ctx)
+	response.Others = &count
+	return err
 }
 
 // connect does the steps of init. It writes the settings only after the
@@ -240,19 +230,20 @@ func (desk desk) configure(ctx context.Context, request ipc.Request) (replica.Co
 	changed := old
 	changed.Server = cmp.Or(request.Server, old.Server)
 	changed.Database = cmp.Or(request.Database, old.Database)
+	changed.CAFile = cmp.Or(request.CAFile, old.CAFile)
 	config, err := desk.program.checked(changed)
 	if err != nil {
 		return config, err
 	}
-	if err := desk.enroll(ctx, config, request.Token); err != nil || changed == old {
+	if err := desk.enroll(ctx, config, request.Code); err != nil || changed == old {
 		return config, err
 	}
 	return config, desk.program.store.SaveConfig(changed)
 }
 
 // enroll returns replica.ErrNoToken if the server does not accept the
-// stored token and the request has none.
-func (desk desk) enroll(ctx context.Context, config replica.Config, token string) error {
+// stored token and the request has no code.
+func (desk desk) enroll(ctx context.Context, config replica.Config, code string) error {
 	server, err := desk.program.connect(config, "")
 	if err != nil {
 		return err
@@ -263,10 +254,9 @@ func (desk desk) enroll(ctx context.Context, config replica.Config, token string
 	if err != nil || ready {
 		return err
 	}
-	if token == "" {
+	if code == "" {
 		return replica.ErrNoToken
 	}
-	host, _ := os.Hostname()
-	_, err = account.Enroll(ctx, config.Server, host, token)
+	_, err = account.Enroll(ctx, config.Server, desk.program.deviceName(), code)
 	return err
 }

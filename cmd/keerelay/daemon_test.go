@@ -239,7 +239,7 @@ func TestDaemonMergesAfterUnlock(t *testing.T) {
 	for _, side := range []*background{home, travel} {
 		side.stop()
 		side.output.WriteString(side.log.String())
-		side.wantNoSecrets(master, "wrong-password", "home-pass", "travel-pass", "GitHub", notes, seed, adminToken)
+		side.wantNoSecrets(master, "wrong-password", "home-pass", "travel-pass", "GitHub", notes, seed)
 	}
 }
 
@@ -265,7 +265,7 @@ func TestDaemonProtectsTheVault(t *testing.T) {
 	if err := os.Remove(home.path); err != nil {
 		t.Fatal(err)
 	}
-	report := home.wait(status.Error, always)
+	report := home.wait(status.Away, always)
 	if !strings.Contains(report.Message, "missing") {
 		t.Errorf("message %q", report.Message)
 	}
@@ -309,7 +309,7 @@ func TestDaemonAfterAReset(t *testing.T) {
 func TestDaemonLog(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	log := newLog(&out, true)
+	log := newLog(&out, true, "")
 	log.Started(status.Report{State: status.Pending, Revision: 4})
 	log.Changed(status.Report{State: status.Conflict, Revision: 4, Conflicts: 2, Message: "one"})
 	log.Completed(client.Result{Operations: []replica.Operation{replica.Upload}, Base: replica.Synced{Revision: 5}})
@@ -322,7 +322,7 @@ func TestDaemonLog(t *testing.T) {
 		t.Errorf("log:\n%s\nwant:\n%s", out.String(), want)
 	}
 	out.Reset()
-	newLog(&out, false).Started(status.Report{})
+	newLog(&out, false, "").Started(status.Report{})
 	if !strings.HasPrefix(out.String(), "time=") {
 		t.Errorf("log without a time: %s", out.String())
 	}

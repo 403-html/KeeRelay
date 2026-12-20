@@ -16,10 +16,11 @@ import (
 // Vault is the port of the use cases that the API calls.
 // The relay service implements it.
 type Vault interface {
-	Admin(token string) error
 	Authenticate(token string) (vault.Device, error)
-	Register(name string) (vault.Device, string, error)
-	Devices() []vault.Device
+	// Pair counts the tries of each client network.
+	Pair(code, name, client string) (vault.Device, string, error)
+	// Others returns the number of other active devices.
+	Others(id string) int
 	Revoke(id string) error
 	SetBase(device string, number uint64) error
 	Latest() (vault.Revision, error)
@@ -76,11 +77,10 @@ func New(config Config) *API {
 		"GET /v1/revisions/{number}/kdbx":     api.device(api.download),
 		"POST /v1/revisions/{number}/restore": api.device(api.restore),
 		"GET /v1/device":                      api.device(api.self),
+		"DELETE /v1/device":                   api.device(api.leave),
 		"PUT /v1/device/base":                 api.device(api.setBase),
 		"GET /v1/events":                      api.device(api.events),
-		"GET /v1/devices":                     api.admin(api.listDevices),
-		"POST /v1/devices":                    api.admin(api.register),
-		"DELETE /v1/devices/{id}":             api.admin(api.revoke),
+		"POST /v1/devices":                    api.register,
 	}
 	for pattern, handler := range routes {
 		api.mux.Handle(pattern, handler)

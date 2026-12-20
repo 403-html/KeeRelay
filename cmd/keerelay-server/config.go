@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"strings"
 	"time"
 
 	// The Docker image has no time zone files, so embed them.
@@ -31,9 +30,6 @@ const (
 	defaultDataDir   = "/data"
 	defaultMaxUpload = 64 << 20
 	defaultInterval  = 24 * time.Hour
-	minAdminToken    = 32
-	envAdminToken    = "KEERELAY_ADMIN_TOKEN"
-	envAdminFile     = "KEERELAY_ADMIN_TOKEN_FILE"
 )
 
 // config is the YAML configuration file of the server.
@@ -168,22 +164,4 @@ func (conf config) relayRetention() (relay.Retention, error) {
 			Monthly: ret.Monthly, Yearly: ret.Yearly, Location: location,
 		},
 	}, nil
-}
-
-// adminToken reads the admin token from the environment or from a file,
-// for example a Docker secret. No token turns device management off.
-func adminToken(getenv func(string) string) (string, error) {
-	token := getenv(envAdminToken)
-	if path := getenv(envAdminFile); path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return "", err
-		}
-		token = string(data)
-	}
-	token = strings.TrimSpace(token)
-	if token != "" && len(token) < minAdminToken {
-		return "", fmt.Errorf("the admin token needs %d or more characters", minAdminToken)
-	}
-	return token, nil
 }

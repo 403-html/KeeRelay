@@ -32,9 +32,13 @@ func (program *program) daemon(ctx context.Context, flags *flag.FlagSet, args []
 	switch strings.Join(rest, " ") {
 	case "":
 		return program.runDaemon(ctx, *noTime)
-	case "install":
-		return program.install(ctx)
-	case "uninstall":
+	case "install", "uninstall":
+		if program.copyName != "" {
+			return errors.New("the main daemon runs all copies, so install it without -copy")
+		}
+		if rest[0] == "install" {
+			return program.install(ctx)
+		}
 		return program.uninstall(ctx)
 	case "stop":
 		return program.tell(ctx, ipc.Request{Command: ipc.Stop}, "The daemon stops.")
@@ -42,8 +46,29 @@ func (program *program) daemon(ctx context.Context, flags *flag.FlagSet, args []
 	return fmt.Errorf("unknown daemon command %q", strings.Join(rest, " "))
 }
 
-// runDaemon runs the daemon until a signal or a stop command.
+// runDaemon runs the daemon until a signal or a stop command. The main
+// daemon also runs a daemon for each other copy.
 func (program *program) runDaemon(ctx context.Context, noTime bool) error {
+	// A core dump could have the master password.
+	if err := coredump.Disable(); err != nil {
+		return err
+	}
+	program.tokens = &cachedTokens{Tokens: program.tokens}
+	program.transport = (&sharedTransport{make: program.transport}).get
+	var copies *copySet
+	if program.copyName == "" {
+		copies = &copySet{main: program, noTime: noTime, serve: serveCopy}
+	}
+	return program.serve(ctx, noTime, copies, func() {})
+}
+
+// serveCopy runs the daemon of another copy.
+func serveCopy(ctx context.Context, copied *program, noTime bool, copies *copySet, ready func()) error {
+	return copied.serve(ctx, noTime, copies, ready)
+}
+
+// serve runs the daemon of one copy. ready runs when the socket is open.
+func (program *program) serve(ctx context.Context, noTime bool, copies *copySet, ready func()) error {
 	dir := program.socketDir()
 	lock, err := filelock.Lock(dir)
 	if errors.Is(err, filelock.ErrLocked) {
@@ -53,13 +78,7 @@ func (program *program) runDaemon(ctx context.Context, noTime bool) error {
 		return err
 	}
 	defer func() { _ = lock.Close() }()
-	// A core dump could have the master password.
-	if err := coredump.Disable(); err != nil {
-		return err
-	}
-	program.tokens = &cachedTokens{Tokens: program.tokens}
-	program.transport = (&sharedTransport{make: program.transport}).get
-	log := newLog(program.errs, noTime)
+	log := newLog(program.errs, noTime, program.copyName)
 	linked := linkedVault{program: program, keys: &masterKeys{}}
 	service, err := daemon.New(daemon.Config{
 		Vault: linked, Records: program.store, Log: log, Now: time.Now,
@@ -72,15 +91,23 @@ func (program *program) runDaemon(ctx context.Context, noTime bool) error {
 	if err != nil {
 		return err
 	}
+	ready()
 	log.Started(service.Report())
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	if copies != nil {
+		copies.ctx = ctx
+		defer copies.group.Wait()
+		if _, err := copies.scan(); err != nil {
+			log.Failed("copies", err)
+		}
+	}
 	watcher := filewatch.Watcher{
 		Paths: linked.paths, Changed: service.LocalChanged, Recheck: program.daemonTimes.recheck,
 		Failed: func(err error) { log.Failed("file watch", err) },
 	}
 	var group sync.WaitGroup
-	desk := desk{program: program, linked: linked, service: service, stop: stop, started: time.Now().UTC()}
+	desk := desk{program: program, linked: linked, service: service, stop: stop, started: time.Now().UTC(), copySet: copies}
 	group.Go(func() { ipc.Serve(ctx, listener, desk.handle) })
 	group.Go(func() { watcher.Run(ctx) })
 	service.Run(ctx)

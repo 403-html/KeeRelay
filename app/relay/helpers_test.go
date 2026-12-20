@@ -98,8 +98,6 @@ type fixture struct {
 	writer string
 }
 
-const adminToken = "admin-token-for-tests-0123456789abcdef"
-
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	fix := &fixture{
@@ -107,9 +105,8 @@ func newFixture(t *testing.T) *fixture {
 		now: time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC),
 	}
 	config := Config{
-		AdminToken: adminToken,
-		Now:        func() time.Time { return fix.now },
-		Retention:  Retention{Enabled: true, Policy: retention.Policy{Location: time.UTC}, ProtectMergeBases: true},
+		Now:       func() time.Time { return fix.now },
+		Retention: Retention{Enabled: true, Policy: retention.Policy{Location: time.UTC}, ProtectMergeBases: true},
 	}
 	service, err := New(config, fix.revisions, fix.devices, fix.events)
 	if err != nil {
@@ -123,11 +120,20 @@ func newFixture(t *testing.T) *fixture {
 
 func (fix *fixture) register(t *testing.T, name string) (vault.Device, string) {
 	t.Helper()
-	device, token, err := fix.service.Register(name)
+	device, token, err := fix.add(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return device, token
+}
+
+// add registers a device with a code, as a new device does.
+func (fix *fixture) add(name string) (vault.Device, string, error) {
+	code, err := fix.service.NewCode()
+	if err != nil {
+		return vault.Device{}, "", err
+	}
+	return fix.service.Pair(code.Text, name, "test")
 }
 
 func upload(device string, data string, pre vault.Preconditions) vault.Upload {

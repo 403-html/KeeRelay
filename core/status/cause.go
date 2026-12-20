@@ -39,7 +39,7 @@ var causeErrors = []struct {
 	{CauseAccess, []error{vault.ErrUnauthorized, replica.ErrNoToken, replica.ErrServerChanged}},
 	{CauseRestored, []error{replica.ErrOldData}},
 	{CauseSafety, []error{
-		vault.ErrDigest, vault.ErrCorrupt, replica.ErrCorrupt, replica.ErrCertificate, replica.ErrMissing,
+		vault.ErrDigest, vault.ErrCorrupt, replica.ErrCorrupt, replica.ErrCertificate,
 		replica.ErrOtherVault, replica.ErrOtherFile, replica.ErrNoAncestor, replica.ErrRemoteReset,
 		replica.ErrNewKey, replica.ErrKeys, replica.ErrBaseLost, replica.ErrFlood, replica.ErrOldLocal,
 		replica.ErrSmaller, replica.ErrCost, replica.ErrUnrelated,

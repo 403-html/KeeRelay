@@ -15,13 +15,12 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2348DC" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/server-Go-2348DC" alt="Server: Go">
-  <img src="https://img.shields.io/badge/status-early%20development-7D95FF" alt="Status: early development">
+  <img src="https://img.shields.io/badge/status-beta%20testing-7D95FF" alt="Status: beta testing">
 </p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-it-works">How it works</a> ·
-  <a href="#merges-and-conflicts">Merges and conflicts</a> ·
   <a href="#security-model">Security model</a> ·
   <a href="#status">Status</a>
 </p>
@@ -32,9 +31,11 @@
 - **Zero-knowledge.** The server stores only encrypted files. Only your devices decrypt and merge.
 - **Three-way merge.** The merge compares each entry with the last shared version. Conflicts are explicit.
 - **Safe writes.** The server keeps revision history and blocks concurrent writes.
+- **Easy setup.** A new device needs only a short code, for example `123-456`. There is no admin token.
 
 > [!NOTE]
-> KeeRelay is in early development. Do not use it for real passwords yet.
+> KeeRelay is in beta testing. Keep a separate backup of your database, and
+> report problems in the [issues](https://github.com/403-html/KeeRelay/issues).
 
 ## Quick start
 
@@ -47,8 +48,7 @@ your server.
 git clone https://github.com/403-html/keerelay.git
 cd keerelay/deploy
 
-# Make the admin token and a certificate.
-openssl rand -base64 32 > admin-token.txt
+# Make a certificate.
 mkdir certs
 openssl req -x509 -newkey rsa:3072 -nodes -days 365 \
   -subj "/CN=nas.local" -addext "subjectAltName=DNS:nas.local" \
@@ -65,93 +65,83 @@ If you have a certificate from a public CA, put it in `certs/` and skip
 `openssl req`. See [docs/server.md](docs/server.md) for a reverse proxy
 and all settings.
 
-### 2. Connect a device
+### 2. Install the client
 
-You need Go on the device. Build the client:
+You need Go on the device. Build the daemon and the tray icon:
 
 ```sh
 git clone https://github.com/403-html/keerelay.git
 cd keerelay
 go build -o keerelay ./cmd/keerelay
+go build -o keerelay-tray ./cmd/keerelay-tray
 ```
 
-Copy `deploy/certs/cert.pem` from the server to the device. Then run:
+If you made the certificate yourself, copy `deploy/certs/cert.pem` from
+the server to the device. The setup asks for it.
+
+### 3. Connect each device
+
+1. Start the tray icon with `./keerelay-tray -daemon`. It also starts the
+   daemon.
+2. In the menu, click **Set up this device…**.
+3. Select your database, or select **Download it** on a new device.
+4. On the server, run this in `deploy` to get a code:
+
+   ```sh
+   docker compose exec keerelay /keerelay-server code
+   ```
+
+5. In the form, type the server address, for example
+   `https://nas.local:8443`, and the code.
+
+The first device uploads its database, and each other device downloads
+it. A code works one time, for 20 minutes. Under **Settings**, select the
+two items for the login. Read the caution for
+[password managers](docs/daemon.md#password-managers) first. The tray
+client is not tested on macOS and Windows yet.
+
+<details>
+<summary>Connect a device in a terminal</summary>
 
 ```sh
 ./keerelay init -server https://nas.local:8443 -ca-file cert.pem ~/vault.kdbx
-```
-
-Paste the token from `admin-token.txt` when the command asks for it. With
-a certificate from a public CA, you do not need `-ca-file`.
-
-- On the first device, `init` uploads your database.
-- On each other device, run the same command. `init` downloads the
-  database to the path.
-
-### 3. Sync
-
-```sh
 ./keerelay daemon install
 ./keerelay status
 ```
 
-The daemon syncs after each save, and when another device has a new
-revision. Read the caution for
-[password managers](docs/daemon.md#password-managers) first. On Windows,
-start `keerelay daemon` yourself.
+`init` asks for the code. With a certificate from a public CA, you do not
+need `-ca-file`. On Windows, start `keerelay daemon` yourself. See
+[docs/client.md](docs/client.md).
 
-To sync without the daemon, run `./keerelay sync`. See
-[docs/client.md](docs/client.md) for the settings and the conflicts.
+</details>
 
 ## How it works
 
-KeeRelay does not depend on a password manager. Your KeePass app opens
-and saves a normal `.kdbx` file. KeeRelay works around that file.
+Your KeePass app saves a normal `.kdbx` file. The daemon uploads each
+save, and downloads the new revisions of other devices. If both sides
+changed, it merges them on the device, three-way and entry by entry. A
+conflict waits for your choice, so it never loses data. See
+[docs/merge.md](docs/merge.md).
 
-1. A background daemon on each device watches the database. When you
-   save, the daemon uploads the encrypted file.
-2. The Go server runs in Docker on a NAS or a private server. The server
-   stores each revision and blocks concurrent writes.
-3. When another device saved a new revision, the daemon downloads it.
-   If you also changed your file, the daemon decrypts both files on the
-   device and merges them. It asks for your master password for this.
-
-A device without a connection works on its own database. The daemon
-syncs the changes when the device is online again.
-
-## Merges and conflicts
-
-The merge is three-way. It compares the local database and the remote
-database with `base`, the last version that both devices had.
-
-- The merge identifies entries and groups by UUID. It never uses titles.
-- A change on one side goes into the result.
-- Changes to different fields of one entry both go into the result.
-- Different changes to the same field are a conflict, for example
-  `modify_modify` or `delete_modify`.
-- An unresolved conflict never loses data. You choose `local` or
-  `remote` for each conflict.
-
-Each merge writes a report of all changes and conflicts. See
-[docs/merge.md](docs/merge.md) for all rules and the report format.
+- **Devices:** the server owner runs `keerelay-server code`, `devices`
+  and `revoke <id>`. A device sees only the number of other devices.
+- **Copies:** one computer can sync more copies, for example on a USB
+  drive. Click **Settings, Add a copy…** in the tray. An unplugged drive
+  shows "File not there" and syncs when it is back. See
+  [docs/client.md](docs/client.md#copies).
 
 ## Security model
 
-KeeRelay expects that other people can read the server. The design makes
-sure that this shows nothing useful.
-
-- The server stores `.kdbx` files as opaque data. It never gets your
+- The server stores only encrypted `.kdbx` files. It never gets your
   master password, your key file or decrypted data.
-- Only client devices decrypt, merge and encrypt the database.
-- Each save uses a new master seed, IV, KDF salt and inner stream key.
-- A changed file fails the integrity checks of KDBX. The client rejects it
-  and does not merge it.
-- The server rejects an upload that starts from an old revision. A device
-  with old data cannot overwrite newer changes.
-- Old revisions stay on the server, so you can restore them.
+- A changed file fails the integrity checks, and the client rejects it.
+- The server rejects an upload that starts from an old revision. Old
+  revisions stay, so you can restore them.
+- There is no admin token. A code works one time, for 20 minutes, and
+  only a user with access to the server makes it.
 
 The server can see when a database changes, the file size and which
-devices sync. Run the server on a network that you control, behind TLS.
+devices sync. Run it on a network that you control, behind TLS.
 
 ## Status
 
@@ -161,6 +151,7 @@ devices sync. Run the server on a network that you control, behind TLS.
 | Sync server | Ready | [docs/server.md](docs/server.md) |
 | Sync client (CLI) | Ready | [docs/client.md](docs/client.md) |
 | Background daemon | Ready | [docs/daemon.md](docs/daemon.md) |
+| Codes and copies | Ready | [docs/server.md](docs/server.md#devices), [docs/client.md](docs/client.md#copies) |
 | System tray client | Ready on Linux, not tested on macOS and Windows | [docs/tray.md](docs/tray.md) |
 
 See [docs/architecture.md](docs/architecture.md) for the code layout.

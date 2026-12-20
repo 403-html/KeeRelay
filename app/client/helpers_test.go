@@ -51,10 +51,26 @@ func wantErr(t *testing.T, got, want error) {
 	}
 }
 
+// register adds a device with a code, as a new device does.
+func register(t *testing.T, server *relay.Service, name string) (vault.Device, string) {
+	t.Helper()
+	device, token, err := server.Pair(newCode(t, server), name, "test")
+	must(t, err)
+	return device, token
+}
+
+// newCode returns a code, as "keerelay-server code" does.
+func newCode(t *testing.T, server *relay.Service) string {
+	t.Helper()
+	code, err := server.NewCode()
+	must(t, err)
+	return code.Text
+}
+
 func newServer(t *testing.T) *relay.Service {
 	t.Helper()
 	dir := t.TempDir()
-	service, err := relay.New(relay.Config{AdminToken: "admin"},
+	service, err := relay.New(relay.Config{},
 		fsstore.Revisions{Dir: dir}, fsstore.Devices{Dir: dir}, noEvents{})
 	must(t, err)
 	return service
@@ -146,8 +162,7 @@ type device struct {
 
 func newDevice(t *testing.T, server *relay.Service, name string) *device {
 	t.Helper()
-	registered, _, err := server.Register(name)
-	must(t, err)
+	registered, _ := register(t, server, name)
 	dir := t.TempDir()
 	dev := &device{
 		t: t, dir: dir, path: filepath.Join(dir, name+".kdbx"), password: password,

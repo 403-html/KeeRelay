@@ -15,8 +15,8 @@ keerelay init -server https://keerelay.example:8443 ~/vault.kdbx
 `init` does these steps:
 
 1. It writes the settings to `config.yaml`.
-2. It asks for a token. With the admin token of the server, it registers
-   this device. With the token of a registered device, it uses that device.
+2. It asks for a [code](server.md#devices) and registers this device with
+   it. If the server accepts the stored token, it asks for nothing.
 3. It links the database and syncs it:
 
 | Local file | Vault on the server | Result |
@@ -54,9 +54,8 @@ ca_file: ca.pem          # optional, for a private CA
   is gone and the new file is different, the client asks for the master
   password. It makes sure that both files are the same database.
 - If you change `server`, run `keerelay init`. The client never sends the
-  token to the new address. It asks for a token and checks that the server
-  has the same vault. It does not use `KEERELAY_ADMIN_TOKEN` for a changed
-  address.
+  token to the new address. It asks for a code and checks that the server
+  has the same vault.
 - `init` with a flag or a path writes the file again, without comments.
 
 The client always validates the TLS certificate. No setting turns this
@@ -208,7 +207,7 @@ Set the same key on both devices, and sync again.
 | Secret | Location |
 | --- | --- |
 | Device token | The credential store: Secret Service, macOS Keychain or Windows Credential Manager. |
-| Admin token | Not stored. `init` asks for it or reads `KEERELAY_ADMIN_TOKEN`. |
+| Code | Not stored. It works one time, for 20 minutes. |
 | Master password | Not stored. The client asks for it or reads `KEERELAY_PASSWORD`. The daemon keeps it in memory after `unlock`. |
 
 - A token is never a flag or an argument.
@@ -251,6 +250,32 @@ directory, the client stops.
 | `conflicts` | Show both versions of each conflict. |
 | `resolve <id>=local` | Select a version for a conflict. |
 | `daemon`, `pause`, `resume`, `unlock`, `lock` | Control the automatic sync. See [daemon.md](daemon.md). |
-| `reset` | Delete the token and the sync state. The database, the backups and `config.yaml` stay. |
+| `reset` | Revoke this device on the server, and delete the token and the sync state. The database, the backups and `config.yaml` stay. For a copy, `reset` also deletes its settings. |
 
-After a `reset`, ask the admin to revoke the device on the server.
+If `reset` cannot reach the server, revoke the device on the server with
+`keerelay-server revoke <id>`.
+
+## Copies
+
+One computer can have up to 8 copies of the vault, for example one on its
+disk and one on a USB drive. Each copy is a device on the server, with
+its own code, token and merge base.
+
+1. Run `keerelay-server code` on the server.
+2. Run `keerelay -copy usb init /media/usb/vault.kdbx`. Type the code.
+
+`-copy <name>` comes before the command and works with each command, for
+example `keerelay -copy usb status`. A name has 1 to 32 lowercase letters,
+digits and hyphens. The settings of a copy are in `copies/<name>` in the
+settings directory. The device name on the server is the computer name
+and the copy name, for example `laptop-usb`.
+
+- Two copies cannot use the same database file.
+- The token of a copy is in the credential store of this computer. On
+  another computer, the drive needs its own code.
+- When the file of a copy is not there, the status is `away`. The sync
+  starts again when the file is back.
+- To remove a copy, run `keerelay -copy usb reset`. The database file stays.
+
+The daemon and the tray client show all copies. See
+[daemon.md](daemon.md#copies) and [tray.md](tray.md#menu).

@@ -165,6 +165,7 @@ func (program *program) status(ctx context.Context, flags *flag.FlagSet, args []
 		return err
 	}
 	program.printf("Config:   %s\n", program.store.ConfigPath())
+	program.showCopies()
 	program.showDaemon(ctx)
 	config, err := program.config()
 	if err != nil {
@@ -333,4 +334,12 @@ func findKey(conflict replica.Conflict, text string) (string, error) {
 		return found[0], nil
 	}
 	return "", fmt.Errorf("%q matches more than one conflict", text)
+}
+
+// showCopies lists the other copies in the status of the main copy.
+func (program *program) showCopies() {
+	names, err := program.home.Copies()
+	if err == nil && len(names) > 0 && program.copyName == "" {
+		program.printf("Copies:   %s (keerelay -copy <name> status)\n", strings.Join(names, ", "))
+	}
 }

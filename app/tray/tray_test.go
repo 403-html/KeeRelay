@@ -24,14 +24,14 @@ import (
 const (
 	retry = 2 * time.Second
 	right = "right"
-	// deviceToken connects a device, but it is not the admin token.
-	deviceToken = "device"
+	// code connects a device.
+	code = "123-456"
 )
 
 // answer is what the user types or selects in one dialog.
 type answer struct {
 	text  string
-	token string
+	code  string
 	index int
 	yes   bool
 	err   error
@@ -60,10 +60,18 @@ type world struct {
 	menu                            tray.Menu
 	locked                          bool
 	login                           bool
-	token                           string
 	enrolled                        bool
 	conflicts                       []merge.Comparison
 	revisions                       []vault.Revision
+	// warning is the answer of Leave.
+	warning string
+	// untrusted needs a CA file for Connect.
+	untrusted bool
+}
+
+func (world *world) Leave(context.Context) (string, error) {
+	world.enrolled = false
+	return world.warning, world.call("leave")
 }
 
 func (world *world) call(format string, values ...any) error {
@@ -135,26 +143,25 @@ func (world *world) Restore(_ context.Context, number uint64, digest string) err
 	return world.call("restore %d %s", number, digest)
 }
 
-func (world *world) Devices(_ context.Context, server, token string) ([]vault.Device, error) {
-	if server != world.health.Server {
-		return nil, replica.ErrOtherServer
+func (world *world) Others(context.Context) (int, error) {
+	if !world.enrolled {
+		return 0, vault.ErrUnauthorized
 	}
-	if token != world.token {
-		return nil, vault.ErrUnauthorized
-	}
-	return []vault.Device{{DeviceID: "aa", Name: "laptop"}, {DeviceID: "bb", Name: "phone"}}, nil
+	return 2, nil
 }
 
-func (world *world) Revoke(_ context.Context, server, token, device string) error {
-	return world.call("revoke %s %s %s", server, token, device)
-}
-
-func (world *world) Connect(_ context.Context, server, database, token string) error {
+func (world *world) Connect(_ context.Context, server, database, typed, caFile string) error {
+	if world.untrusted && caFile == "" {
+		return replica.ErrCertificate
+	}
 	if !world.enrolled || world.health.Server != server {
-		if token == "" {
+		if typed == "" {
 			return replica.ErrNoToken
 		}
-		if token != world.token && token != deviceToken {
+		if _, ok := vault.ParseCode(typed); !ok {
+			return vault.ErrNotACode
+		}
+		if typed != code {
 			return vault.ErrUnauthorized
 		}
 	}
@@ -174,7 +181,7 @@ type dialogs struct{ *world }
 
 func (dialogs dialogs) Connect(_ context.Context, _, text string) (tray.Connection, error) {
 	answer := dialogs.next(text)
-	return tray.Connection{Server: answer.text, Token: answer.token}, answer.err
+	return tray.Connection{Server: answer.text, Code: answer.code}, answer.err
 }
 
 func (dialogs dialogs) Secret(_ context.Context, _, text string) (string, error) {
@@ -223,7 +230,7 @@ func run(t *testing.T, test func(t *testing.T, world *world)) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		world := &world{
-			t: t, events: make(chan event), token: "admin",
+			t: t, events: make(chan event),
 			health: status.Health{Database: "/vault.kdbx", ConfigFile: "/config.yaml", Server: "https://one", DeviceID: "aa"},
 		}
 		ctx, stop := context.WithCancel(t.Context())
@@ -316,8 +323,13 @@ func TestSimpleActions(t *testing.T) {
 		world.click(tray.DaemonLogin, nil, "daemon login false")
 		world.click(tray.TrayLogin, nil, "tray login false")
 		world.click(tray.Diagnostics, nil)
-		if len(world.asked) != 1 || !strings.Contains(world.asked[0], "https://one") {
+		if len(world.asked) != 1 || !strings.Contains(world.asked[0], "https://one") || strings.Contains(world.asked[0], "Other devices") {
 			t.Errorf("diagnostics %q", world.asked)
+		}
+		world.enrolled = true
+		world.click(tray.Diagnostics, nil)
+		if !strings.Contains(world.asked[0], "Other devices: 2") {
+			t.Errorf("diagnostics of a connected device %q", world.asked)
 		}
 		world.click(tray.Quit, nil)
 	})
@@ -391,39 +403,17 @@ func TestAcceptARestoredRevision(t *testing.T) {
 	})
 }
 
-func TestDevices(t *testing.T) {
-	run(t, func(t *testing.T, world *world) {
-		world.answers = []answer{{text: "wrong"}}
-		world.service.Click(context.Background(), tray.Devices)
-		if !slices.Equal(world.failures, []string{vault.ErrUnauthorized.Error()}) {
-			t.Errorf("failures %q", world.failures)
-		}
-		world.failures = nil
-		world.click(tray.Devices, []answer{{text: "admin"}, {index: 1}, cancel})
-		// The client knows the token now.
-		world.click(tray.Devices, []answer{{index: 1}, {yes: true}}, "revoke https://one admin bb")
-		world.click(tray.Lock, nil, "lock")
-		world.click(tray.Devices, []answer{{text: "admin"}, cancel})
-		// Another server must not get the token.
-		world.health.Server = "https://evil"
-		world.click(tray.Devices, []answer{cancel})
-	})
-}
-
 func TestConnect(t *testing.T) {
 	run(t, func(t *testing.T, world *world) {
-		world.click(tray.Server, []answer{{text: " https://two/ "}, {token: "wrong"}, {token: "admin"}}, "connect https://two ")
-		if !strings.Contains(world.asked[1], "needs a token") || !strings.Contains(world.asked[2], "does not accept") {
+		world.click(tray.Server, []answer{{text: " https://two/ "}, {code: "token"}, {code: "999-999"}, {code: code}}, "connect https://two ")
+		if !strings.Contains(world.asked[1], "needs a code") || !strings.Contains(world.asked[2], "not a code") ||
+			!strings.Contains(world.asked[3], "does not accept") {
 			t.Errorf("dialogs %q", world.asked)
 		}
-		// The same form had the admin token.
-		world.click(tray.Devices, []answer{cancel})
 		// An empty form only checks the connection.
 		world.click(tray.Server, []answer{{}}, "connect https://two ")
-		world.click(tray.Server, []answer{{token: "wrong"}, cancel}, "connect https://two ")
-		// A device token connects, but it cannot show the devices.
-		world.click(tray.Server, []answer{{text: "https://three", token: deviceToken}}, "connect https://three ")
-		world.click(tray.Devices, []answer{cancel})
+		// A connected device does not send the code.
+		world.click(tray.Server, []answer{{code: "wrong"}}, "connect https://two ")
 	})
 }
 
@@ -432,7 +422,7 @@ func TestSetUp(t *testing.T) {
 		world.health = status.Health{}
 		world.send(status.Report{State: status.Error, Cause: status.CauseSetup})
 		// The second form does not ask for the database again.
-		world.click(tray.Fix, []answer{{text: "https://one"}, {yes: true}, {text: "/a.kdbx"}, {token: "admin"}},
+		world.click(tray.Fix, []answer{{text: "https://one"}, {yes: true}, {text: "/a.kdbx"}, {code: code}},
 			"connect https://one /a.kdbx")
 	})
 }
@@ -467,4 +457,17 @@ func (slow slowDialogs) Pick(_ context.Context, list tray.List) (int, error) {
 	slow.asked = append(slow.asked, list.Title)
 	<-slow.open
 	return 0, tray.ErrCancelled
+}
+
+// TestConnectWithACertificate asks for the file of a certificate that the
+// system does not trust, and keeps the code for the next try.
+func TestConnectWithACertificate(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.untrusted = true
+		world.click(tray.Server, []answer{{text: "https://two", code: code}, cancel})
+		world.click(tray.Server, []answer{{text: "https://two", code: code}, {text: "/cert.pem"}}, "connect https://two ")
+		if !strings.Contains(world.asked[1], "file, create false") {
+			t.Errorf("dialogs %q", world.asked)
+		}
+	})
 }

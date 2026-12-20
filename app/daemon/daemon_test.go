@@ -298,7 +298,7 @@ func TestMissingFile(t *testing.T) {
 		world.with(func() { world.stamps, world.err = []string{""}, replica.ErrMissing })
 		world.service.Sync()
 		world.wantSyncs(world.wait(15*settle), 1)
-		world.want(status.Error)
+		world.want(status.Away)
 		// The daemon already knows that the file is missing.
 		world.service.Sync()
 		world.wantSyncs(world.wait(0), 1)

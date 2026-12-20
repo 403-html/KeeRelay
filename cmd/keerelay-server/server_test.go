@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,10 +15,9 @@ import (
 	"testing"
 
 	"github.com/403-html/keerelay/adapter/httpapi"
+	"github.com/403-html/keerelay/app/relay"
 	"github.com/403-html/keerelay/core/vault"
 )
-
-const testAdmin = "admin-token-for-the-server-tests-0123456789"
 
 // testServer is the server with real adapters on a temporary directory.
 // The tests call the handler directly, without a network.
@@ -28,11 +28,11 @@ type testServer struct {
 	hub     *httpapi.Hub
 	logs    *bytes.Buffer
 	lock    io.Closer
+	service *relay.Service
 }
 
 func newTestServer(t *testing.T, dir string) *testServer {
 	t.Helper()
-	t.Setenv(envAdminToken, testAdmin)
 	conf := defaultConfig()
 	conf.DataDir, conf.TLS.BehindProxy, conf.MaxUpload = dir, true, 64
 	logs := &bytes.Buffer{}
@@ -42,7 +42,7 @@ func newTestServer(t *testing.T, dir string) *testServer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = parts.lock.Close() })
-	server := &testServer{t: t, conf: conf, hub: parts.hub, logs: logs, lock: parts.lock}
+	server := &testServer{t: t, conf: conf, hub: parts.hub, logs: logs, lock: parts.lock, service: parts.service}
 	server.handler = newAPI(conf, parts, logger)
 	return server
 }
@@ -76,10 +76,13 @@ func (server *testServer) want(req call, status int) *httptest.ResponseRecorder 
 	return recorder
 }
 
-// register adds a device with the admin token and returns its token.
+// owner is the control of the owner, as on the control socket.
+func (server *testServer) owner() owner { return owner{server.service, server.hub} }
+
+// register adds a device with a code and returns its token.
 func (server *testServer) register(name string) (string, string) {
 	server.t.Helper()
-	recorder := server.want(call{method: "POST", path: "/v1/devices", token: testAdmin,
+	recorder := server.want(call{method: "POST", path: "/v1/devices", token: server.code(),
 		body: `{"name":"` + name + `"}`}, http.StatusCreated)
 	var body struct {
 		DeviceID string `json:"id"`
@@ -114,18 +117,18 @@ func TestHealth(t *testing.T) {
 	}
 }
 
-func TestDeviceManagementNeedsTheAdminToken(t *testing.T) {
+func TestRegisterNeedsACode(t *testing.T) {
 	server := newTestServer(t, t.TempDir())
 	recorder := server.want(call{method: "POST", path: "/v1/devices", body: `{"name":"x"}`}, http.StatusUnauthorized)
 	if recorder.Header().Get("WWW-Authenticate") == "" {
 		t.Fatal("401 without WWW-Authenticate")
 	}
 	_, token := server.register("laptop")
-	server.want(call{method: "GET", path: "/v1/devices", token: token}, http.StatusUnauthorized)
-	server.want(call{method: "GET", path: "/v1/vault", token: testAdmin}, http.StatusUnauthorized)
-	server.want(call{method: "POST", path: "/v1/devices", token: testAdmin, body: `{"name":""}`}, http.StatusBadRequest)
-	server.want(call{method: "POST", path: "/v1/devices", token: testAdmin, body: `{"nam":"x"}`}, http.StatusBadRequest)
-	server.want(call{method: "DELETE", path: "/v1/devices/missing", token: testAdmin}, http.StatusNotFound)
+	server.want(call{method: "POST", path: "/v1/devices", token: token, body: `{"name":"x"}`}, http.StatusUnauthorized)
+	server.want(call{method: "GET", path: "/v1/devices", token: token}, http.StatusMethodNotAllowed)
+	server.want(call{method: "DELETE", path: "/v1/devices/missing", token: token}, http.StatusNotFound)
+	server.want(call{method: "POST", path: "/v1/devices", token: server.code(), body: `{"name":""}`}, http.StatusBadRequest)
+	server.want(call{method: "POST", path: "/v1/devices", token: server.code(), body: `{"nam":"x"}`}, http.StatusBadRequest)
 }
 
 func TestSyncFlow(t *testing.T) {
@@ -234,15 +237,16 @@ func TestBaseAndRevoke(t *testing.T) {
 	setBase.body = `[`
 	server.want(setBase, http.StatusBadRequest)
 	self := server.want(call{method: "GET", path: "/v1/device", token: phone}, http.StatusOK)
-	if !strings.Contains(self.Body.String(), `"base":1`) {
+	if !strings.Contains(self.Body.String(), `"base":1`) || !strings.Contains(self.Body.String(), `"others":1`) {
 		t.Fatalf("device = %s", self.Body)
 	}
-	server.want(call{method: "DELETE", path: "/v1/devices/" + phoneID, token: testAdmin}, http.StatusNoContent)
-	server.want(call{method: "GET", path: "/v1/vault", token: phone}, http.StatusUnauthorized)
-	list := server.want(call{method: "GET", path: "/v1/devices", token: testAdmin}, http.StatusOK)
-	if !strings.Contains(list.Body.String(), `"revoked"`) || strings.Contains(list.Body.String(), "token") {
-		t.Fatalf("devices = %s", list.Body)
+	if strings.Contains(self.Body.String(), "laptop") {
+		t.Fatalf("a device sees the name of another device: %s", self.Body)
 	}
+	if err := server.owner().Revoke(phoneID); err != nil {
+		t.Fatal(err)
+	}
+	server.want(call{method: "GET", path: "/v1/vault", token: phone}, http.StatusUnauthorized)
 }
 
 func TestStatePersistsAcrossRestarts(t *testing.T) {
@@ -270,7 +274,7 @@ func TestLogsHaveNoSecrets(t *testing.T) {
 	server.put(laptop, "secret-data", "If-None-Match", "*", http.StatusCreated)
 	server.want(call{method: "GET", path: "/nothing"}, http.StatusNotFound)
 	logs := server.logs.String()
-	for _, secret := range []string{laptop, testAdmin, "secret-data"} {
+	for _, secret := range []string{laptop, "secret-data"} {
 		if strings.Contains(logs, secret) {
 			t.Fatalf("the log has a secret: %s", logs)
 		}
@@ -307,12 +311,11 @@ func TestFailedLoginsAreLimited(t *testing.T) {
 		t.Fatalf("Retry-After = %q", blocked.Header().Get("Retry-After"))
 	}
 	server.want(call{method: "GET", path: "/v1/vault", token: laptop}, http.StatusTooManyRequests)
-	server.want(call{method: "GET", path: "/v1/devices", token: testAdmin}, http.StatusTooManyRequests)
+	server.want(call{method: "POST", path: "/v1/devices", token: server.code(), body: `{"name":"x"}`}, http.StatusTooManyRequests)
 }
 
 func TestFullStorageIs507(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv(envAdminToken, testAdmin)
 	conf := defaultConfig()
 	conf.DataDir, conf.TLS.BehindProxy, conf.MaxStorage = dir, true, 4
 	conf.Retention.Enabled = false
@@ -321,9 +324,56 @@ func TestFullStorageIs507(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = parts.lock.Close() })
-	server := &testServer{t: t, conf: conf, hub: parts.hub, logs: &bytes.Buffer{}, lock: parts.lock}
+	server := &testServer{t: t, conf: conf, hub: parts.hub, logs: &bytes.Buffer{}, lock: parts.lock, service: parts.service}
 	server.handler = newAPI(conf, parts, slog.Default())
 	_, laptop := server.register("laptop")
 	server.put(laptop, "one", "If-None-Match", "*", http.StatusCreated)
 	server.put(laptop, "two", "If-Match", `"rev-1"`, http.StatusInsufficientStorage)
 }
+
+// code returns a new code, as "keerelay-server code" does.
+func (server *testServer) code() string {
+	server.t.Helper()
+	code, err := server.service.NewCode()
+	if err != nil {
+		server.t.Fatal(err)
+	}
+	return code.Text
+}
+
+func TestRegisterWithACode(t *testing.T) {
+	server := newTestServer(t, t.TempDir())
+	_, laptop := server.register("laptop")
+	code := server.code()
+	add := call{method: "POST", path: "/v1/devices", token: code, body: `{"name":"phone"}`}
+	server.want(add, http.StatusCreated)
+	server.want(add, http.StatusUnauthorized)
+	server.want(call{method: "POST", path: "/v1/code", token: laptop}, http.StatusNotFound)
+	add.token, add.body = server.code(), "["
+	server.want(add, http.StatusBadRequest)
+	server.want(call{method: "DELETE", path: "/v1/device", token: laptop}, http.StatusNoContent)
+	server.want(call{method: "GET", path: "/v1/vault", token: laptop}, http.StatusUnauthorized)
+	if strings.Contains(server.logs.String(), code) {
+		t.Error("the log has a code")
+	}
+}
+
+// TestGuessedCodesAreLimited also blocks the address, not only the code.
+func TestGuessedCodesAreLimited(t *testing.T) {
+	server := newTestServer(t, t.TempDir())
+	guess := call{method: "POST", path: "/v1/devices", token: "123-456", body: `{"name":"phone"}`}
+	for range 20 {
+		server.want(guess, http.StatusUnauthorized)
+	}
+	if !strings.Contains(server.logs.String(), `"device":""`) {
+		t.Errorf("logs = %s", server.logs)
+	}
+	server.want(guess, http.StatusTooManyRequests)
+	server.want(call{method: "GET", path: "/v1/vault", token: "other"}, http.StatusTooManyRequests)
+}
+
+var errBroken = errors.New("broken")
+
+func slogTo(out io.Writer) *slog.Logger { return slog.New(slog.NewJSONHandler(out, nil)) }
+
+func (server *testServer) logger() *slog.Logger { return slogTo(server.logs) }

@@ -131,3 +131,42 @@ func TestReport(t *testing.T) {
 		t.Fatalf("report %+v, %v, want %+v", report, err, want)
 	}
 }
+
+func TestCopies(t *testing.T) {
+	store := Store{Dir: t.TempDir()}
+	if names, err := store.Copies(); err != nil || names != nil {
+		t.Fatalf("Copies() = %v, %v without copies", names, err)
+	}
+	usb := store.Copy("usb")
+	must(t, errors.Join(usb.MakeDir(), store.Copy("b").MakeDir(), os.MkdirAll(filepath.Join(store.Dir, copiesDir, "Bad"), 0o700),
+		os.WriteFile(filepath.Join(store.Dir, copiesDir, "file"), nil, 0o600)))
+	if names, err := store.Copies(); err != nil || !reflect.DeepEqual(names, []string{"b", "usb"}) {
+		t.Fatalf("Copies() = %v, %v", names, err)
+	}
+	must(t, usb.SaveDevice(replica.Device{Server: "https://one", DeviceID: "aa"}))
+	if err := store.RemoveCopy("usb"); !errors.Is(err, ErrRegistered) {
+		t.Fatalf("RemoveCopy() of a registered copy: %v", err)
+	}
+	must(t, usb.DeleteDevice())
+	for _, name := range []string{"", "..", "."} {
+		if err := store.RemoveCopy(name); err == nil {
+			t.Fatalf("RemoveCopy(%q) is not an error", name)
+		}
+	}
+	must(t, store.RemoveCopy("usb"))
+	if _, err := os.Stat(usb.Dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the copy stays: %v", err)
+	}
+}
+
+func TestUnreadableCopies(t *testing.T) {
+	store := Store{Dir: t.TempDir()}
+	must(t, store.Copy("usb").MakeDir())
+	if runtime.GOOS != "windows" {
+		must(t, os.Chmod(filepath.Join(store.Dir, copiesDir), 0o300))
+		defer func() { must(t, os.Chmod(filepath.Join(store.Dir, copiesDir), 0o700)) }()
+		if _, err := store.Copies(); err == nil {
+			t.Error("an unreadable directory is not an error")
+		}
+	}
+}

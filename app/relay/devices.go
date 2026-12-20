@@ -8,7 +8,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -24,15 +23,6 @@ const (
 	maxNameLen = 64
 )
 
-// Admin returns vault.ErrUnauthorized if token is not the admin token.
-func (service *Service) Admin(token string) error {
-	admin := service.config.AdminToken
-	if admin == "" || subtle.ConstantTimeCompare([]byte(token), []byte(admin)) != 1 {
-		return vault.ErrUnauthorized
-	}
-	return nil
-}
-
 // Authenticate returns the active device with the token.
 func (service *Service) Authenticate(token string) (vault.Device, error) {
 	hash := hashToken(token)
@@ -47,12 +37,12 @@ func (service *Service) Authenticate(token string) (vault.Device, error) {
 	return vault.Device{}, vault.ErrUnauthorized
 }
 
-// Register adds a device and returns it with its token. The server
-// keeps only the digest of the token, so it cannot show it again.
-func (service *Service) Register(name string) (vault.Device, string, error) {
-	name = strings.TrimSpace(name)
-	if !validName(name) {
-		return vault.Device{}, "", fmt.Errorf("%w: a device name has 1 to %d letters", vault.ErrBadRequest, maxNameLen)
+// add makes and saves a device. The server keeps only the digest of the
+// token, so it cannot show it again. The caller holds devLock.
+func (service *Service) add(name string) (vault.Device, string, error) {
+	name, err := checkName(name)
+	if err != nil {
+		return vault.Device{}, "", err
 	}
 	id, err := service.random(idBytes, hex.EncodeToString)
 	if err != nil {
@@ -63,12 +53,23 @@ func (service *Service) Register(name string) (vault.Device, string, error) {
 		return vault.Device{}, "", err
 	}
 	device := vault.Device{DeviceID: id, Name: name, TokenHash: hashToken(token), Created: service.config.Now().UTC()}
-	service.devLock.Lock()
-	defer service.devLock.Unlock()
 	if err := service.saveDevices(append(slices.Clone(service.devList), device)); err != nil {
 		return vault.Device{}, "", err
 	}
 	return device, token, nil
+}
+
+// Others returns the number of active devices other than this device.
+func (service *Service) Others(id string) int {
+	service.devLock.RLock()
+	defer service.devLock.RUnlock()
+	count := 0
+	for _, device := range service.devList {
+		if device.Active() && device.DeviceID != id {
+			count++
+		}
+	}
+	return count
 }
 
 // Devices returns all registered devices, also the revoked devices.

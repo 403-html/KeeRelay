@@ -17,6 +17,8 @@ const (
 	defaultWindow    = time.Minute
 	defaultTransfers = 4
 	maxClients       = 10000
+	ipv6Network      = 64
+	ipv6Bits         = 128
 )
 
 // limiter counts failed logins for each client address in a fixed time
@@ -75,6 +77,16 @@ func (lim *limiter) prune(now time.Time) {
 	if len(lim.counts) >= maxClients {
 		lim.counts = map[string]*failures{}
 	}
+}
+
+// network returns the /64 network of an IPv6 address, because one host
+// often has all of it. It returns other addresses as they are.
+func network(client string) string {
+	addr := net.ParseIP(client)
+	if addr == nil || addr.To4() != nil {
+		return client
+	}
+	return addr.Mask(net.CIDRMask(ipv6Network, ipv6Bits)).String()
 }
 
 // clientOf returns the address of the client. Behind a proxy, it is the

@@ -30,24 +30,9 @@ func TestPrintable(t *testing.T) {
 	if want := `a\x1b[2J\u202e\u0085ż` + "\n"; out.String() != want {
 		t.Errorf("output %q, want %q", out.String(), want)
 	}
-	program.code(errors.New("bad\r\nMaster password: \a"))
+	program.exitCode(errors.New("bad\r\nMaster password: \a"))
 	if want := `keerelay: bad Master password: \a` + "\n"; errs.String() != want {
 		t.Errorf("error %q, want %q", errs.String(), want)
-	}
-}
-
-// TestAdminTokenForANewServer checks that a new address never gets the
-// token of the environment.
-func TestAdminTokenForANewServer(t *testing.T) {
-	var logs bytes.Buffer
-	home, _ := newMachines(t, &logs)
-	home.env[envAdminToken], home.answer = adminToken, "typed"
-	asked := len(home.prompts)
-	home.config("server: https://other.test\ndatabase: ../vault.kdbx\n")
-	home.want(home.run(exitError, "init"), "unauthorized")
-	if len(home.prompts) != asked+1 || !strings.Contains(home.prompts[asked], envAdminToken+" is not used") ||
-		!strings.Contains(home.prompts[asked], "https://other.test") {
-		t.Fatalf("questions %v", home.prompts)
 	}
 }
 

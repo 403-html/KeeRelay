@@ -4,7 +4,10 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
+
+	"github.com/403-html/keerelay/core/vault"
 )
 
 // registerJSON is the body of POST /v1/devices.
@@ -19,13 +22,33 @@ type registeredJSON struct {
 	Token string `json:"token"`
 }
 
+// register adds a device with a code in place of a token. A text that is
+// not a code uses no try of the code.
 func (api *API) register(writer http.ResponseWriter, request *http.Request) {
+	if api.refuse(writer, request) {
+		return
+	}
+	code, ok := vault.ParseCode(bearer(request))
+	if !ok {
+		api.failLogin(writer, request, vault.ErrUnauthorized)
+		return
+	}
+	api.addDevice(writer, request, func(name string) (vault.Device, string, error) {
+		return api.config.Vault.Pair(code, name, network(clientOf(request, api.config.BehindProxy)))
+	})
+}
+
+func (api *API) addDevice(writer http.ResponseWriter, request *http.Request, add func(name string) (vault.Device, string, error)) {
 	var body registerJSON
 	if err := readJSON(writer, request, &body); err != nil {
 		api.fail(writer, request, err)
 		return
 	}
-	device, token, err := api.config.Vault.Register(body.Name)
+	device, token, err := add(body.Name)
+	if errors.Is(err, vault.ErrUnauthorized) {
+		api.failLogin(writer, request, err)
+		return
+	}
 	if err != nil {
 		api.fail(writer, request, err)
 		return
@@ -33,18 +56,12 @@ func (api *API) register(writer http.ResponseWriter, request *http.Request) {
 	writeJSON(writer, http.StatusCreated, registeredJSON{deviceJSON: deviceBody(device), Token: token})
 }
 
-func (api *API) listDevices(writer http.ResponseWriter, _ *http.Request) {
-	devices := api.config.Vault.Devices()
-	body := make([]deviceJSON, len(devices))
-	for i, device := range devices {
-		body[i] = deviceBody(device)
-	}
-	writeJSON(writer, http.StatusOK, map[string]any{"devices": body})
+// leave revokes the device that asks.
+func (api *API) leave(writer http.ResponseWriter, request *http.Request, device vault.Device) {
+	api.drop(writer, request, device.DeviceID)
 }
 
-// revoke revokes a device and closes its event streams.
-func (api *API) revoke(writer http.ResponseWriter, request *http.Request) {
-	id := request.PathValue("id")
+func (api *API) drop(writer http.ResponseWriter, request *http.Request, id string) {
 	if err := api.config.Vault.Revoke(id); err != nil {
 		api.fail(writer, request, err)
 		return
