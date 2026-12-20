@@ -182,3 +182,18 @@ func TestNewRegistration(t *testing.T) {
 		}
 	}
 }
+
+// TestOldDataAfterAnUpdate uses a state without a list of digests. An
+// older client wrote such a state.
+func TestOldDataAfterAnUpdate(t *testing.T) {
+	home, travel := pair(t)
+	old := home.bytes()
+	state := home.state()
+	state.Seen = nil
+	must(t, home.store.Save(state))
+	travel.edit(add("shop"))
+	travel.sync()
+	wantOps(t, home.sync(), replica.Download)
+	home.publish(old)
+	home.syncErr(replica.ErrOldData)
+}

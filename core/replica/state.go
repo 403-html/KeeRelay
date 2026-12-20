@@ -62,10 +62,14 @@ func (state State) Snapshots() map[string]bool {
 // Advance returns the state with a new common ancestor. All records of
 // older operations end here.
 func (state State) Advance(base Synced) State {
-	state.Base = base
-	state = state.Forget(base.SHA256)
-	state.Seen = append(state.Seen, base.SHA256)
+	// An older client did not record its common ancestor in Seen.
+	for _, sha := range []string{state.Base.SHA256, base.SHA256} {
+		if sha != "" {
+			state.Seen = append(state.Forget(sha).Seen, sha)
+		}
+	}
 	state.Seen = state.Seen[max(0, len(state.Seen)-maxSeen):]
+	state.Base = base
 	state.Uploading, state.Merging, state.Conflict = "", nil, nil
 	return state
 }
