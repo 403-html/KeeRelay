@@ -41,14 +41,26 @@ func checkCode(root string) ([]string, error) {
 		if entry.IsDir() && skipDirs[entry.Name()] {
 			return filepath.SkipDir
 		}
-		if entry.IsDir() || !strings.HasSuffix(path, ".go") {
+		check := checkerOf(path)
+		if entry.IsDir() || check == nil {
 			return nil
 		}
-		fileProblems, err := checkFile(path)
+		fileProblems, err := check(path)
 		problems = append(problems, fileProblems...)
 		return err
 	})
 	return problems, err
+}
+
+// checkerOf returns the check for a file, or nil if it has none.
+func checkerOf(path string) func(string) ([]string, error) {
+	switch {
+	case strings.HasSuffix(path, ".go"):
+		return checkFile
+	case strings.HasSuffix(filepath.ToSlash(filepath.Dir(path)), workflowDir):
+		return checkWorkflow
+	}
+	return nil
 }
 
 func checkFile(path string) ([]string, error) {
