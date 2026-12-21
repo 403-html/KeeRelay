@@ -90,12 +90,18 @@ type question struct{ text string }
 // Error implements error.
 func (question question) Error() string { return "no answer: " + question.text }
 
+// maxQuestions limits the secrets of one command, for example a few tries
+// of the password for each database.
+const maxQuestions = 20
+
+var errTooManyQuestions = fmt.Errorf("the command asked more than %d questions", maxQuestions)
+
 // askUnlocked runs a command that takes the lock of the directory. If it
 // needs a secret, it ends, so nothing waits for the user with the lock.
 // Then it starts again with the answer, because the state can be new.
 func askUnlocked(ctx context.Context, user asker, run func(secret asker) error) error {
 	answers := map[string][]string{}
-	for {
+	for range maxQuestions {
 		// The command asks the same questions in the same order.
 		used := map[string]int{}
 		err := run(func(_ context.Context, text string) (string, error) {
@@ -116,6 +122,7 @@ func askUnlocked(ctx context.Context, user asker, run func(secret asker) error) 
 		}
 		answers[open.text] = append(answers[open.text], secret)
 	}
+	return errTooManyQuestions
 }
 
 // ask returns the credentials for a database. The environment variable

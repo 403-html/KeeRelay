@@ -69,11 +69,12 @@ replies.
   - `golangci-lint` (`.golangci.yml`): gofmt, errcheck, staticcheck,
     revive, mnd (magic numbers), depguard (architecture) and
     complexity limits.
-  - `tools/conventions`: comment size, name length and license headers.
+  - `tools/conventions`: comment size, name length, license headers and
+    loops that can grow without end.
   - `go test -race` for the project and for `third_party/gokeepasslib`.
 - `make mutation` runs mutation tests with `gremlins` on `core/merge`,
   `core/vault`, `core/retention`, `core/replica`, `core/status`,
-  `app/relay`, `app/client` and `app/daemon`. It is slow, so
+  `core/setup`, `app/relay`, `app/client` and `app/daemon`. It is slow, so
   `make check` does not run it. Run it when you change these packages.
   - The tests of each package must kill 100% of the mutants and reach
     100% of them.
@@ -81,6 +82,12 @@ replies.
     complex. Simplify the code. Do not exclude the mutant.
   - A mutant that times out fails the run. Make each loop end by its
     structure, not only by a condition inside it.
+  - A loop that appends must use `range` or a counter (`init; condition;
+    post`). A mutant can make another loop endless, and it then fills
+    the memory of the computer. `tools/conventions` checks this.
+  - Run mutation tests only with `make mutation`. Do not run `gremlins`
+    directly. On Linux, `make mutation` stops at `MUTATION_MEMORY` (8G)
+    with `systemd-run`. A lower limit can kill normal mutants.
 - Hooks block forbidden text before it is written:
   - `.githooks/commit-msg` checks each commit message. Run `make hooks`
     once after you clone.

@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"github.com/403-html/keerelay/adapter/httpclient"
 	"io"
 	"io/fs"
@@ -473,5 +474,18 @@ func TestInitWithASetupString(t *testing.T) {
 	if len(machine.prompts) != 0 || err != nil || !strings.Contains(string(settings), "server.pem") ||
 		!strings.Contains(string(settings), serverURL) {
 		t.Errorf("prompts %q, settings %q: %v", machine.prompts, settings, err)
+	}
+}
+
+// TestTooManyQuestions stops a command that asks again and again.
+func TestTooManyQuestions(t *testing.T) {
+	asked := 0
+	user := func(context.Context, string) (string, error) { asked++; return "secret", nil }
+	err := askUnlocked(t.Context(), user, func(secret asker) error {
+		_, err := secret(t.Context(), fmt.Sprintf("question %d", asked))
+		return err
+	})
+	if !errors.Is(err, errTooManyQuestions) || asked != maxQuestions {
+		t.Errorf("%d questions: %v", asked, err)
 	}
 }

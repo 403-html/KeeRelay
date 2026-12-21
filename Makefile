@@ -71,13 +71,20 @@ $(GREMLINS):
 
 # Packages with the merge rules, the sync rules and the sync use cases.
 MUTATION_PKGS := ./core/merge ./core/vault ./core/retention ./core/replica \
-	./core/status ./app/relay ./app/client ./app/daemon
+	./core/status ./core/setup ./app/relay ./app/client ./app/daemon
+# A mutant can make a loop endless and fill the memory. On Linux, the run
+# stops at this limit. Normal runs need less than 2G.
+MUTATION_MEMORY := 8G
+MUTATION_GUARD = $(shell systemd-run --user --scope --quiet true >/dev/null 2>&1 && \
+	echo systemd-run --user --scope --quiet -p MemoryMax=$(MUTATION_MEMORY) -p MemorySwapMax=0)
 
 # Mutation tests. They are slow, so check does not run them.
 mutation: $(GREMLINS)
-	@for pkg in $(MUTATION_PKGS); do \
+	@guard="$(MUTATION_GUARD)"; \
+	if [ -z "$$guard" ]; then echo "mutation: warning: no memory limit, systemd-run is missing"; fi; \
+	for pkg in $(MUTATION_PKGS); do \
 		echo "mutation: $$pkg"; \
-		$(GREMLINS) unleash --cross-package --coverpkg $$pkg --workers 3 \
+		$$guard $(GREMLINS) unleash --cross-package --coverpkg $$pkg --workers 3 \
 			--timeout-min 120s --threshold-efficacy $(MUTATION_THRESHOLD) \
 			--threshold-mcover $(MUTATION_THRESHOLD) --fail-on timed-out $$pkg \
 			|| exit 1; \
