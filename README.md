@@ -104,7 +104,13 @@ need `sudo`.
    source ~/.bashrc
    ```
 
-3. Start the tray icon and the daemon with `keerelay tray -daemon`.
+3. Start the tray icon and the daemon in the background:
+
+   ```sh
+   nohup keerelay tray -daemon >/dev/null 2>&1 &
+   ```
+
+   Without `nohup` and `&`, the tray uses the terminal until you close it.
 
 <details>
 <summary>Build the programs yourself</summary>
@@ -153,7 +159,8 @@ client is not tested on macOS and Windows yet.
 If `keerelay` is in your `PATH`, leave out the `./` in these commands.
 
 To start the tray icon and the daemon from a terminal, run
-`./keerelay tray -daemon`.
+`nohup ./keerelay tray -daemon >/dev/null 2>&1 &`.
+
 To connect without the tray, run:
 
 ```sh
