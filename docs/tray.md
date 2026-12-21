@@ -46,26 +46,39 @@ directory. So each linked vault can have its own icon.
 
 ## Icons
 
-Each status has its own glyph. The color is only an addition.
+The icon is the KeeRelay mark in one color, white on a dark panel and
+dark on a light panel. A colored badge shows only when the status needs
+you.
 
-| Glyph | Color | Status |
-| --- | --- | --- |
-| ✓ | Blue | `synced` |
-| ↻ | Blue | `synchronizing` or `pending` |
-| … | Blue | `waiting` |
-| – | Gray | `offline`, `away` (shown as "File not there"), or the device is not set up. |
-| ‖ | Gray | `paused` |
-| ■ | Gray | The daemon does not run. |
-| Padlock | Amber | `locked` |
-| ! | Amber | `conflict` |
-| ✕ | Red | `error` |
+<img src="assets/tray-icons.png" width="314" alt="The tray icons in the order of the table, on a dark and a light panel, at 32, 22 and 16 pixels.">
+
+| Icon | Status |
+| --- | --- |
+| Mark | `synced` |
+| Mark with a "…" badge | `synchronizing`, `pending` or `waiting`. The icon also shows this right after you click **Sync now**. |
+| Faded mark | `offline`, `away` (shown as "File not there"), or the device is not set up. |
+| Faded mark with a pause badge | `paused` |
+| Faded mark with an amber "!" badge | The daemon does not run. |
+| Mark with an amber "!" badge | `locked` or `conflict` |
+| Mark with a red "✕" badge | `error` |
+
+The tray client guesses the color of the panel:
+
+- GNOME: dark, because the top bar is dark in each style.
+- KDE: the color scheme in `kdeglobals`.
+- Windows: the style of the taskbar.
+- macOS: the system colors the icon. A badge keeps its color.
+- Other desktops: dark.
+
+If the guess is wrong, set `KEERELAY_TRAY_PANEL` to `light` or `dark`.
 
 See [daemon.md](daemon.md#status) for a description of each status.
 
 ## Menu
 
-The first two lines show the status and its reason. If the status needs
-you, the next line has the one action for it:
+The first line shows the status, for example "Synced · checked 10:42".
+Click it to see the diagnostics. If the status needs you, the next line
+has the one action for it:
 
 | Action | When |
 | --- | --- |
@@ -78,16 +91,16 @@ you, the next line has the one action for it:
 
 | Item | Description |
 | --- | --- |
-| Sync now | Start one sync now, also while the automatic sync is off. |
-| Automatic sync | The mark shows that the automatic sync is on. Click it to stop or start the automatic sync. |
+| Sync now | Start one sync now, also while the automatic sync is off. It is off while a sync runs. |
 | Open database | Open the file with the default program for `.kdbx`. |
 | History… | Show the old revisions and restore one. |
+| Settings, Automatic sync | The mark shows that the automatic sync is on. Click it to stop or start the automatic sync. |
 | Settings, Server connection… | Change the server address, or connect with a code. If the system does not trust the certificate of the server, the form asks for its file, for example `cert.pem`. |
 | Settings, Edit the settings file | Open `config.yaml`, for example for a key file. |
 | Settings, Forget the password | Remove the master password from the daemon. |
 | Settings, Add a copy… | Add another copy of the vault on this computer, for example on a USB drive. It asks for the file and a code. |
 | Settings, Remove this copy… | Revoke the selected copy on the server and forget its settings. The database file stays. |
-| Diagnostics… | Show the full status, with the number of other devices on the server. You can copy the text. |
+| Settings, Diagnostics… | Show the full status, with the number of other devices on the server. You can copy the text. |
 
 While the menu shows **Set up this device…**, the settings show only
 **Diagnostics…** and the items for the login. The items that need a

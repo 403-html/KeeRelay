@@ -22,10 +22,16 @@ type Screen struct {
 	// Clicked gets the action of each click, in its own goroutine.
 	Clicked func(action tray.Action)
 
-	icons map[tray.Icon][]byte
+	icons map[shown][]byte
 	items []*systray.MenuItem
 	last  []tray.Item
+	icon  shown
+}
+
+// shown is an icon in the colors of a panel.
+type shown struct {
 	icon  tray.Icon
+	panel trayicon.Panel
 }
 
 // Run shows the tray until Quit. ready runs in its own goroutine. After
@@ -41,9 +47,14 @@ func (screen *Screen) Quit() { systray.Quit() }
 // Show implements the tray.Screen port. Two calls must not run at the same
 // time.
 func (screen *Screen) Show(menu tray.Menu) {
-	if menu.Icon != screen.icon {
-		screen.icon = menu.Icon
-		systray.SetIcon(screen.image(menu.Icon))
+	// The user can change the style of the desktop at any time.
+	if icon := (shown{menu.Icon, panelFor(menu.Icon)}); icon != screen.icon {
+		screen.icon = icon
+		if data := screen.image(icon); icon.panel == trayicon.Template {
+			systray.SetTemplateIcon(data, data)
+		} else {
+			systray.SetIcon(data)
+		}
 	}
 	systray.SetTooltip(menu.Tooltip)
 	if screen.items == nil {
@@ -60,7 +71,7 @@ func (screen *Screen) Show(menu tray.Menu) {
 	screen.last = flat
 }
 
-func (screen *Screen) image(icon tray.Icon) []byte {
+func (screen *Screen) image(icon shown) []byte {
 	if data, ok := screen.icons[icon]; ok {
 		return data
 	}
@@ -68,12 +79,12 @@ func (screen *Screen) image(icon tray.Icon) []byte {
 	if runtime.GOOS == "windows" {
 		encode = trayicon.ICO
 	}
-	data, err := encode(icon)
+	data, err := encode(icon.icon, icon.panel)
 	if err != nil {
 		return nil
 	}
 	if screen.icons == nil {
-		screen.icons = map[tray.Icon][]byte{}
+		screen.icons = map[shown][]byte{}
 	}
 	screen.icons[icon] = data
 	return data

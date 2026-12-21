@@ -73,6 +73,9 @@ type world struct {
 	shown   []int
 	// broken is the error of Revisions.
 	broken error
+	// syncFails is the error of Sync. during has the icon during Sync.
+	syncFails error
+	during    tray.Icon
 }
 
 func (world *world) Leave(context.Context) (string, error) {
@@ -114,7 +117,10 @@ func (world *world) Wait(ctx context.Context, after uint64) (status.Report, uint
 func (world *world) Health(context.Context) (status.Health, error) {
 	return world.health, nil
 }
-func (world *world) Sync(context.Context) error { return world.call("sync") }
+func (world *world) Sync(context.Context) error {
+	world.during = world.menu.Icon
+	return errors.Join(world.call("sync"), world.syncFails)
+}
 func (world *world) Lock(context.Context) error { return world.call("lock") }
 
 func (world *world) Pause(_ context.Context, paused bool) error {
@@ -508,6 +514,26 @@ func TestErrorInTheWindow(t *testing.T) {
 		world.service.Click(t.Context(), tray.History)
 		if !slices.Equal(world.failures, []string{"no server"}) || !slices.Equal(world.shown, []int{1}) || world.windows != 0 {
 			t.Errorf("failures %q in windows %v, open %d", world.failures, world.shown, world.windows)
+		}
+	})
+}
+
+// TestSyncShowsAtOnce shows the sync from the click until the next report.
+func TestSyncShowsAtOnce(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.send(status.Report{State: status.Synced})
+		world.click(tray.Sync, nil, "sync")
+		if world.during != tray.IconSyncing || world.menu.Icon != tray.IconSyncing {
+			t.Errorf("icon %s during the call, %s after it", world.during, world.menu.Icon)
+		}
+		world.send(status.Report{State: status.Synced})
+		if world.menu.Icon != tray.IconSynced {
+			t.Errorf("icon %s after the report", world.menu.Icon)
+		}
+		world.syncFails = errors.New("no daemon")
+		world.service.Click(t.Context(), tray.Sync)
+		if world.menu.Icon != tray.IconSynced || len(world.failures) != 1 {
+			t.Errorf("icon %s, failures %q", world.menu.Icon, world.failures)
 		}
 	})
 }
