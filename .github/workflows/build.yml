@@ -95,6 +95,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          # The image job also stores a build record. It is not for the release.
+          pattern: keerelay-*
           merge-multiple: true
       - name: write the checksums
         working-directory: dist
