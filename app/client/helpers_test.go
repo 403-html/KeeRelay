@@ -157,7 +157,9 @@ type device struct {
 	password string
 	// unlocked means that a daemon has the password.
 	unlocked bool
-	offset   time.Duration
+	// locked means that a daemon has no password and cannot ask for it.
+	locked bool
+	offset time.Duration
 }
 
 func newDevice(t *testing.T, server *relay.Service, name string) *device {
@@ -193,6 +195,9 @@ func (dev *device) restart() {
 }
 
 func (dev *device) ask(label string, attempt int) ([]*gkp.DBCredentials, error) {
+	if dev.locked {
+		return nil, replica.ErrLocked
+	}
 	if attempt > 0 {
 		return nil, replica.ErrCredentials
 	}
@@ -258,6 +263,19 @@ func (dev *device) edit(change func(root *gkp.Group)) {
 	dev.t.Helper()
 	db := dev.open()
 	change(&db.Content.Root.Groups[0])
+	must(dev.t, kdbxfile.Save(db, dev.path))
+}
+
+// deleteGroups deletes all subgroups with deletion records, like an app.
+func (dev *device) deleteGroups() {
+	dev.t.Helper()
+	db := dev.open()
+	root := &db.Content.Root.Groups[0]
+	for _, group := range root.Groups {
+		db.Content.Root.DeletedObjects = append(db.Content.Root.DeletedObjects,
+			gkp.DeletedObjectData{UUID: group.UUID, DeletionTime: &wrappers.TimeWrapper{Time: time.Now()}})
+	}
+	root.Groups = nil
 	must(dev.t, kdbxfile.Save(db, dev.path))
 }
 

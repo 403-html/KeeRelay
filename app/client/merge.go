@@ -32,7 +32,7 @@ func (run *syncRun) merge(ctx context.Context, src sources) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	baseData, err := run.service.baseData(ctx, run.state)
+	baseData, err := run.baseData(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -112,6 +112,9 @@ func (run *syncRun) applyMerge(src sources, remote replica.Synced, remoteData []
 	if err := run.service.Files.Replace(run.replacement(src, data)); err != nil {
 		return false, err
 	}
+	if err := run.written(src.data, data); err != nil {
+		return false, err
+	}
 	// The local database now has all changes of the remote revision. So
 	// the remote revision is the common ancestor from here on.
 	if err := run.advance(remote, remoteData); err != nil {
@@ -130,6 +133,14 @@ func (run *syncRun) remoteData(ctx context.Context, src sources) ([]byte, error)
 		}
 	}
 	return run.fetchLatest(ctx, src)
+}
+
+// baseData returns the ancestor of the merge.
+func (run *syncRun) baseData(ctx context.Context) ([]byte, error) {
+	if run.ancestor != nil {
+		return run.ancestor, nil
+	}
+	return run.service.baseData(ctx, run.state)
 }
 
 // baseData returns the common ancestor. If the snapshot is damaged, the

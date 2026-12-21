@@ -75,6 +75,17 @@ func (machine *machine) rekey(name string) *gkp.DBCredentials {
 	return machine.creds
 }
 
+func copyFile(t *testing.T, source, target string) {
+	t.Helper()
+	data, err := os.ReadFile(source)
+	if err == nil {
+		err = os.WriteFile(target, data, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestKeyFileChange merges after the user added a key file and after the
 // user changed it.
 func TestKeyFileChange(t *testing.T) {
@@ -88,6 +99,9 @@ func TestKeyFileChange(t *testing.T) {
 	home.want(home.run(exitOK, "sync"), "Merged")
 
 	travel.run(exitOK, "sync")
+	// The check for stale data after a download opens the database.
+	copyFile(t, filepath.Join(home.env[envDir], "old.key"), filepath.Join(travel.env[envDir], "old.key"))
+	travel.config(config + "old.key\n")
 	travel.creds = old
 	travel.edit("second-pass")
 	travel.run(exitOK, "sync")

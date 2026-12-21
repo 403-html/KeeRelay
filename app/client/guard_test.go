@@ -265,6 +265,7 @@ func TestThePasswordEndsTheStop(t *testing.T) {
 }
 
 // TestOldAppOverADownload saves the old data of an app over a download.
+// The merge keeps the download, and the backups keep both versions.
 func TestOldAppOverADownload(t *testing.T) {
 	home, travel := pair(t)
 	old := home.open()
@@ -274,15 +275,19 @@ func TestOldAppOverADownload(t *testing.T) {
 	must(t, home.background())
 	must(t, kdbxfile.Save(old, home.path))
 	must(t, home.background())
+	if home.field("shop", "Title") != "shop" {
+		t.Error("the old data of the app replaced the download")
+	}
 	kept := home.backups("*-received.kdbx")
 	if len(kept) != 1 || !bytes.Equal(kept[0], theirs) {
 		t.Errorf("%d received backups, want the version of the other device", len(kept))
 	}
 	// The next upload has no received version below it.
+	before := len(home.backups("*.kdbx"))
 	home.edit(add("bank"))
 	must(t, home.background())
-	if kept := home.backups("*.kdbx"); len(kept) != 2 {
-		t.Errorf("%d backups, want 2", len(kept))
+	if kept := home.backups("*.kdbx"); len(kept) != before {
+		t.Errorf("%d backups, want %d", len(kept), before)
 	}
 }
 
