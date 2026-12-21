@@ -12,3 +12,6 @@ import "syscall"
 func Disable() error {
 	return syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{})
 }
+
+// Limit is the same as Disable on these systems.
+func Limit() error { return Disable() }

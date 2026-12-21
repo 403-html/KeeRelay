@@ -193,6 +193,8 @@ func (group *Group) withDialogs(ctx context.Context, action tray.Action, service
 		return
 	}
 	defer group.dialog.Unlock()
+	ctx, end := group.config.Dialogs.Begin(ctx)
+	defer end()
 	service.report(ctx, action, run(ctx))
 }
 
@@ -237,7 +239,7 @@ func (group *Group) removeCopy(ctx context.Context, removed *child) error {
 	label := group.label(removed)
 	group.lock.Unlock()
 	if _, err := group.config.Dialogs.Ask(ctx, tray.Question{
-		Title: name, Text: tray.RemoveText(label), First: "Remove the copy", Cancel: "Cancel",
+		Title: "Remove the copy", Text: tray.RemoveText(label), First: "Remove", Cancel: "Cancel", Danger: true,
 	}); err != nil {
 		return err
 	}
@@ -258,7 +260,7 @@ func (group *Group) removeCopy(ctx context.Context, removed *child) error {
 	if warning == "" {
 		return nil
 	}
-	return group.config.Dialogs.Show(ctx, name, warning)
+	return group.config.Dialogs.Show(ctx, "Remove the copy", warning)
 }
 
 // childScreen gets the menu of one copy.

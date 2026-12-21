@@ -52,16 +52,23 @@ type Screen interface{ Show(menu tray.Menu) }
 // Dialogs is the port for the questions. Each one returns
 // tray.ErrCancelled if the user closes the dialog.
 type Dialogs interface {
+	// Begin returns a context for the dialogs of one task. They use one
+	// window until end.
+	Begin(ctx context.Context) (context.Context, func())
 	// Ask returns true for the first answer.
 	Ask(ctx context.Context, question tray.Question) (bool, error)
 	// Connect asks for the server address and a token in one form.
-	Connect(ctx context.Context, title, text string) (tray.Connection, error)
-	Secret(ctx context.Context, title, text string) (string, error)
+	Connect(ctx context.Context, prompt tray.Prompt) (tray.Connection, error)
+	Secret(ctx context.Context, prompt tray.Prompt) (string, error)
 	// File returns a path. With create, the file does not exist yet.
 	File(ctx context.Context, title string, create bool) (string, error)
 	// Pick returns the index of a row.
 	Pick(ctx context.Context, list tray.List) (int, error)
+	// Choose shows a conflict. It returns true to keep this device.
+	Choose(ctx context.Context, conflict tray.Conflict) (bool, error)
 	Show(ctx context.Context, title, text string) error
+	// Facts shows values that the user can copy.
+	Facts(ctx context.Context, title string, facts []tray.Fact) error
 	Fail(ctx context.Context, text string) error
 }
 

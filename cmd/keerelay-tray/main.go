@@ -27,6 +27,7 @@ import (
 	"github.com/403-html/keerelay/adapter/filelock"
 	"github.com/403-html/keerelay/adapter/ipc"
 	"github.com/403-html/keerelay/adapter/traymenu"
+	"github.com/403-html/keerelay/adapter/uihelper"
 	"github.com/403-html/keerelay/app/tray"
 	"github.com/403-html/keerelay/core/status"
 	coretray "github.com/403-html/keerelay/core/tray"
@@ -84,9 +85,13 @@ func show(ctx context.Context, dir string, programs desktop.Desktop, startDaemon
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	screen, client := &traymenu.Screen{}, ipc.Client{Dir: filepath.Join(dir, ipc.DirName)}
+	dialogs, err := newDialogs()
+	if err != nil {
+		return err
+	}
 	service := tray.NewGroup(tray.GroupConfig{
 		Config: tray.Config{
-			Screen: screen, Dialogs: dialog.Dialogs{}, Desktop: programs,
+			Screen: screen, Dialogs: dialogs, Desktop: programs,
 			Log: logProblem, Now: time.Now, Retry: retryTime, Quit: cancel,
 		},
 		Home: client,
@@ -124,7 +129,7 @@ func newDesktop(dir string) (desktop.Desktop, error) {
 		return desktop.Desktop{}, err
 	}
 	custom := os.Getenv(devicestore.EnvDir) != ""
-	service, err := autostart.New(dir, custom, daemonProgram(executable))
+	service, err := autostart.New(dir, custom, nearProgram(executable, "keerelay"))
 	if err != nil {
 		return desktop.Desktop{}, err
 	}
@@ -135,10 +140,26 @@ func newDesktop(dir string) (desktop.Desktop, error) {
 	}, err
 }
 
-// daemonProgram returns the keerelay program next to this program, or the
-// one in the PATH.
-func daemonProgram(executable string) string {
-	name := "keerelay"
+// newDialogs uses the GTK windows of keerelay-ui on Linux. Without it, or
+// without GTK 4, the dialogs use zenity.
+func newDialogs() (tray.Dialogs, error) {
+	if runtime.GOOS != "linux" {
+		return dialog.Dialogs{}, nil
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	helper := nearProgram(executable, "keerelay-ui")
+	if _, err := os.Stat(helper); err != nil {
+		return dialog.Dialogs{}, nil
+	}
+	return uihelper.New(helper, dialog.Dialogs{}, logProblem), nil
+}
+
+// nearProgram returns the program next to this program, or the one in the
+// PATH.
+func nearProgram(executable, name string) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}

@@ -8,3 +8,6 @@ package coredump
 
 // Disable does nothing. Windows makes no full dump by default.
 func Disable() error { return nil }
+
+// Limit does nothing, like Disable.
+func Limit() error { return nil }
