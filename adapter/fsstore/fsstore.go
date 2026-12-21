@@ -156,12 +156,15 @@ func (store Revisions) Write(rev vault.Revision, data []byte) error {
 }
 
 // Delete removes a revision. It removes the metadata first, so that an
-// interrupted delete leaves a data file that Recover removes.
+// interrupted delete leaves a data file that Recover removes. A missing
+// file is not an error, so that a cleanup can run again.
 func (store Revisions) Delete(number uint64) error {
-	if err := os.Remove(store.path(number, metaExt)); err != nil {
-		return err
+	for _, ext := range []string{metaExt, blobExt} {
+		if err := os.Remove(store.path(number, ext)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
-	return os.Remove(store.path(number, blobExt))
+	return nil
 }
 
 // Devices stores the device list in one JSON file.
