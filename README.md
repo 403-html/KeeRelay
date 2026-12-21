@@ -41,29 +41,41 @@
 
 ### 1. Start the server
 
-You need Docker on the server. Replace `nas.local` with the host name of
-your server.
+You need Docker on the server. Replace `nas.local` with the host name or
+the IP address that the devices use for the server.
+
+```sh
+# Make a certificate. Run it one time.
+docker run --rm -v keerelay:/data ghcr.io/403-html/keerelay-server:edge \
+  cert -host nas.local
+
+# Start the server.
+docker run -d --name keerelay --restart unless-stopped \
+  -p 8443:8443 -v keerelay:/data ghcr.io/403-html/keerelay-server:edge
+
+docker ps     # the status of keerelay is "healthy"
+```
+
+The certificate stays in the `keerelay` volume. You do not copy it to
+the devices, because the setup string checks it.
+
+<details>
+<summary>Use Docker Compose, your own certificate or a reverse proxy</summary>
+
+The `deploy` folder has a `docker-compose.yml` and the settings file
+`keerelay.yaml`:
 
 ```sh
 git clone https://github.com/403-html/keerelay.git
 cd keerelay/deploy
-
-# Make a certificate.
-mkdir certs
-openssl req -x509 -newkey rsa:3072 -nodes -days 365 \
-  -subj "/CN=nas.local" -addext "subjectAltName=DNS:nas.local" \
-  -keyout certs/key.pem -out certs/cert.pem
-
-# The server runs as user 65532 and must read the key.
-sudo chown 65532 certs/key.pem
-
+docker compose run --rm keerelay cert -host nas.local
 docker compose up -d
-docker compose ps     # the status is "healthy"
 ```
 
-If you have a certificate from a public CA, put it in `certs/` and skip
-`openssl req`. See [docs/server.md](docs/server.md) for a reverse proxy
-and all settings.
+For a certificate of a public CA or a reverse proxy, see
+[docs/server.md](docs/server.md).
+
+</details>
 
 ### 2. Install the client
 
@@ -94,11 +106,14 @@ as `keerelay`. It shows the windows of the tray.
 
 1. Open `keerelay`, for example with a double click in your file manager.
    It shows an icon in the tray and starts the daemon.
-2. On the server, run this in `deploy` to get a setup string:
+2. On the server, run this to get a setup string:
 
    ```sh
-   docker compose exec keerelay /keerelay-server code
+   docker exec keerelay /keerelay-server code
    ```
+
+   With Docker Compose, run `docker compose exec keerelay /keerelay-server code`
+   in `deploy`.
 
 3. In the menu, click **Set up this device…**.
 4. Paste the setup string, for example

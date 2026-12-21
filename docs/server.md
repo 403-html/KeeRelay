@@ -7,22 +7,61 @@ merge.
 
 ## Run the server with Docker
 
-1. Go to the `deploy` directory.
-2. Put a TLS certificate and its key in `certs/cert.pem` and
-   `certs/key.pem`. The container runs as user 65532. Run
-   `sudo chown 65532 certs/key.pem`, so that it can read the key.
-3. Change `keerelay.yaml` if necessary.
-4. Run `docker compose up -d`.
-5. Run `docker compose ps`. The status of `keerelay` is `healthy`.
-6. Get a code for the first device. See [Devices](#devices).
+The image is `ghcr.io/403-html/keerelay-server:edge`. Each push to
+`main` updates it, for `linux/amd64` and `linux/arm64`. It has the
+settings of [`deploy/keerelay.yaml`](../deploy/keerelay.yaml).
+
+1. Make a certificate one time. Give each name and IP address that the
+   devices use, with commas:
+
+   ```sh
+   docker run --rm -v keerelay:/data ghcr.io/403-html/keerelay-server:edge \
+     cert -host nas.local,192.168.1.5
+   ```
+
+2. Start the server:
+
+   ```sh
+   docker run -d --name keerelay --restart unless-stopped \
+     -p 8443:8443 -v keerelay:/data ghcr.io/403-html/keerelay-server:edge
+   ```
+
+3. Run `docker ps`. The status of `keerelay` is `healthy`.
+4. Get a setup string for the first device. See [Devices](#devices).
+
+With Docker Compose, go to the `deploy` directory. Run
+`docker compose run --rm keerelay cert -host nas.local`, then
+`docker compose up -d`. To change the settings, change `keerelay.yaml`.
 
 To use a reverse proxy for TLS, set `tls.behind_proxy: true` and remove
 `cert_file` and `key_file`. The server then serves plain HTTP on
 `127.0.0.1:8080`. If the proxy runs in another container, set `listen`
 to an address on a private Docker network. The server logs a warning
-when plain HTTP listens on an address that other hosts can reach. In
-the health check of `docker-compose.yml`, use `http://` and remove
-`-insecure`.
+when plain HTTP listens on an address that other hosts can reach. The
+health check of the image uses `https://127.0.0.1:8443`. Behind a proxy,
+add a `healthcheck` with `http://` and the address of `listen`, without
+`-insecure`, to `docker-compose.yml`.
+
+## Certificate
+
+`keerelay-server cert -host <names>` makes a self-signed certificate and
+its key, at `tls.cert_file` and `tls.key_file`.
+
+- The key is ECDSA P-256. Only the user of the server can read the files.
+- The certificate is valid for 10 years. Change it with `-days`.
+- `cert` does not replace a certificate. A new certificate needs a new
+  setup string on each device. Use `-force` to replace it.
+- The setup string has a hash of the certificate, so you do not copy
+  the certificate to the devices. See [Setup string](#setup-string).
+- The server does not make a certificate by itself. Without the file at
+  `tls.cert_file`, it does not start, and it tells you to run `cert`.
+- The key is in the data directory. Protect backups of it as you protect
+  the key.
+
+For a certificate of a public CA, mount it into the container, for
+example at `/certs`. Then set `tls.cert_file` and `tls.key_file` to its
+files. The container runs as user 65532, so run
+`sudo chown 65532 key.pem`.
 
 ## Configuration
 
@@ -37,7 +76,7 @@ An unknown key is an error.
 | `max_upload_size` | `67108864` | The largest `.kdbx` file, in bytes. |
 | `max_storage_size` | `10737418240` | The largest total size of all revisions, in bytes. 0 is no limit. |
 | `max_transfers` | `4` | The most uploads and downloads at the same time. |
-| `tls.cert_file`, `tls.key_file` | none | The certificate and key for HTTPS. |
+| `tls.cert_file`, `tls.key_file` | none, `/data/cert.pem` and `/data/key.pem` in the image | The certificate and key for HTTPS. |
 | `tls.behind_proxy` | `false` | Serve HTTP for a proxy that terminates TLS. |
 | `retention.*` | see below | The retention policy. |
 
@@ -53,7 +92,8 @@ of the token. It shows the token one time, when it registers the device.
 
 Only the owner of the server manages the devices. Run these commands on
 the server, as the user of the server. With Docker, run
-`docker compose exec keerelay /keerelay-server <command>`.
+`docker exec keerelay /keerelay-server <command>`, or
+`docker compose exec keerelay /keerelay-server <command>` in `deploy`.
 
 | Command | Description |
 | --- | --- |
@@ -99,8 +139,9 @@ keerelay://nas.local:8443/123-456/K7Q2-M9XD-4HPA-R3TW
 - The device compares the hash with the certificate of the server before
   it sends the code. Another hash stops the setup.
 - The address comes from `public_url`. Without it, the address is the
-  first name of the certificate and the port of `listen`. With Docker,
-  the port of the host can differ, so set `public_url`.
+  first name of the certificate and the port of `listen`. If Docker
+  maps another port of the host, for example `-p 443:8443`, set
+  `public_url`.
 - Behind a proxy, the setup string has no hash, because the proxy has
   the certificate. Set `public_url` to get a setup string.
 - Anybody with the setup string can add a device while the code works.

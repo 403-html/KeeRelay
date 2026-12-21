@@ -13,8 +13,10 @@ max_storage_size: 10737418240
 max_transfers: 4
 
 tls:
-  cert_file: /certs/cert.pem
-  key_file: /certs/key.pem
+  # "keerelay-server cert -host <name>" makes these two files. For a
+  # certificate of a public CA, mount it and change the two paths.
+  cert_file: /data/cert.pem
+  key_file: /data/key.pem
   # Set to true and remove the two files above if a reverse proxy
   # terminates TLS. The server then serves plain HTTP. Set listen to an
   # address that only the proxy can reach.
