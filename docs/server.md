@@ -32,6 +32,7 @@ An unknown key is an error.
 | Key | Default | Description |
 | --- | --- | --- |
 | `listen` | `:8443`, or `127.0.0.1:8080` without TLS | The address and port of the server. |
+| `public_url` | none | The address of the server for the devices, for example `https://nas.local:8443`. The setup string uses it. |
 | `data_dir` | `/data` | The directory for revisions and devices. |
 | `max_upload_size` | `67108864` | The largest `.kdbx` file, in bytes. |
 | `max_storage_size` | `10737418240` | The largest total size of all revisions, in bytes. 0 is no limit. |
@@ -56,7 +57,7 @@ the server, as the user of the server. With Docker, run
 
 | Command | Description |
 | --- | --- |
-| `keerelay-server code` | Make a code, for example `123-456`, for one new device. Type it on the new device. See [client.md](client.md). |
+| `keerelay-server code` | Make a code, for example `123-456`, for one new device, and its setup string. See [Setup string](#setup-string). |
 | `keerelay-server devices` | List the devices, with the ID, the name, the date of the registration and the date of the revoke. |
 | `keerelay-server revoke <id>` | Revoke a device. Its token stops working at once, and its event streams close. The device keeps its copy of the database. |
 
@@ -77,6 +78,33 @@ names.
 
 A device can also revoke itself with `DELETE /v1/device`. `keerelay reset`
 does this.
+
+
+## Setup string
+
+`keerelay-server code` also shows a setup string, for example:
+
+```text
+Code:         123-456
+Valid until:  2026-12-21 12:20 UTC, for one device
+Certificate:  K7Q2-M9XD-4HPA-R3TW
+
+Setup string, paste it into the tray of the device:
+keerelay://nas.local:8443/123-456/K7Q2-M9XD-4HPA-R3TW
+```
+
+- The setup string has the address of the server, the code and a hash of
+  the certificate. The hash is the start of the SHA-256 digest of the
+  certificate, 80 bits.
+- The device compares the hash with the certificate of the server before
+  it sends the code. Another hash stops the setup.
+- The address comes from `public_url`. Without it, the address is the
+  first name of the certificate and the port of `listen`. With Docker,
+  the port of the host can differ, so set `public_url`.
+- Behind a proxy, the setup string has no hash, because the proxy has
+  the certificate. Set `public_url` to get a setup string.
+- Anybody with the setup string can add a device while the code works.
+  Keep it as secret as the code.
 
 ## Sync rules
 

@@ -73,8 +73,6 @@ a tested release.
 1. Download the archive for your system from the
    [edge prerelease](https://github.com/403-html/keerelay/releases/tag/edge).
 2. Unpack it into a folder that stays, for example `~/Apps/keerelay`.
-3. If you made the certificate yourself, copy `deploy/certs/cert.pem` from
-   the server to the device. The setup asks for it.
 
 <details>
 <summary>Build the programs yourself</summary>
@@ -96,19 +94,20 @@ as `keerelay`. It shows the windows of the tray.
 
 1. Open `keerelay`, for example with a double click in your file manager.
    It shows an icon in the tray and starts the daemon.
-2. On the server, run this in `deploy` to get a code:
+2. On the server, run this in `deploy` to get a setup string:
 
    ```sh
    docker compose exec keerelay /keerelay-server code
    ```
 
 3. In the menu, click **Set up this device…**.
-4. Type the server address, for example `https://nas.local:8443`, and the
-   code.
+4. Paste the setup string, for example
+   `keerelay://nas.local:8443/123-456/K7Q2-M9XD-4HPA-R3TW`.
 5. Select your database, or select **Download it** on a new device.
 
 The first device uploads its database, and each other device downloads
-it. A code works one time, for 20 minutes. Under **Settings**, select the
+it. A setup string works one time, for 20 minutes. It also has a hash of
+the certificate, so a certificate that you made yourself needs no copy. Under **Settings**, select the
 two items for the login. Read the caution for
 [password managers](docs/daemon.md#password-managers) first. The tray
 client is not tested on macOS and Windows yet.
@@ -120,13 +119,14 @@ To start only the tray icon from a terminal, run `./keerelay tray -daemon`.
 To connect without the tray, run:
 
 ```sh
-./keerelay init -server https://nas.local:8443 -ca-file cert.pem ~/vault.kdbx
+./keerelay init -server 'keerelay://nas.local:8443/123-456/K7Q2-M9XD-4HPA-R3TW' ~/vault.kdbx
 ./keerelay daemon install
 ./keerelay status
 ```
 
-`init` asks for the code. With a certificate from a public CA, you do not
-need `-ca-file`. On Windows, start `keerelay daemon` yourself. See
+You can also give the address, for example `-server https://nas.local:8443`.
+Then `init` asks for the code. For a certificate that you made yourself,
+also give `-ca-file cert.pem`. On Windows, start `keerelay daemon` yourself. See
 [docs/client.md](docs/client.md).
 
 </details>

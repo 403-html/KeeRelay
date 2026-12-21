@@ -8,6 +8,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"github.com/403-html/keerelay/adapter/httpclient"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -30,6 +32,7 @@ import (
 	"github.com/403-html/keerelay/adapter/kdbxfile"
 	"github.com/403-html/keerelay/app/relay"
 	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/setup"
 )
 
 const (
@@ -80,6 +83,8 @@ type machine struct {
 	// answer is the code that the user types. Empty gives a new code.
 	answer string
 	env    map[string]string
+	// peeked is the certificate of the server for a setup string.
+	peeked httpclient.Peeked
 	// creds open the database if it has a key file.
 	creds *gkp.DBCredentials
 	// lockTries is for a machine with a daemon.
@@ -152,6 +157,7 @@ func (machine *machine) program(output io.Writer) *program {
 		transport: func([]byte) (http.RoundTripper, error) {
 			return handlerTransport{machine.handler}, nil
 		},
+		peek:        func(context.Context, string) (httpclient.Peeked, error) { return machine.peeked, nil },
 		daemonTimes: times{tick: 20 * time.Millisecond, settle: 50 * time.Millisecond, recheck: 50 * time.Millisecond},
 		manage:      func(context.Context, string, ...string) error { return nil },
 	}
@@ -451,5 +457,35 @@ func TestOpenedFromDesktop(t *testing.T) {
 		if got := program.defaults(test.args); !slices.Equal(got, test.want) {
 			t.Errorf("%+v: %q", test, got)
 		}
+	}
+}
+
+// TestInitWithASetupString needs no prompt for the code, and keeps the
+// certificate of the setup string.
+func TestInitWithASetupString(t *testing.T) {
+	machine := newMachine(t, newHandler(t, &bytes.Buffer{}))
+	machine.create()
+	machine.peeked = httpclient.Peeked{Certificate: []byte("certificate")}
+	text := setup.String{Server: serverURL, Code: newCode(t, machine.handler), Hash: setup.Hash([]byte("certificate"))}.Text()
+	machine.want(machine.run(exitError, "init", "-server", text+"X", machine.path),
+		"does not match")
+	machine.want(machine.run(exitOK, "init", "-server", text, machine.path), "Uploaded")
+	settings, err := os.ReadFile(filepath.Join(machine.env[envDir], "config.yaml"))
+	if len(machine.prompts) != 0 || err != nil || !strings.Contains(string(settings), "server.pem") ||
+		!strings.Contains(string(settings), serverURL) {
+		t.Errorf("prompts %q, settings %q: %v", machine.prompts, settings, err)
+	}
+}
+
+// TestTooManyQuestions stops a command that asks again and again.
+func TestTooManyQuestions(t *testing.T) {
+	asked := 0
+	user := func(context.Context, string) (string, error) { asked++; return "secret", nil }
+	err := askUnlocked(t.Context(), user, func(secret asker) error {
+		_, err := secret(t.Context(), fmt.Sprintf("question %d", asked))
+		return err
+	})
+	if !errors.Is(err, errTooManyQuestions) || asked != maxQuestions {
+		t.Errorf("%d questions: %v", asked, err)
 	}
 }

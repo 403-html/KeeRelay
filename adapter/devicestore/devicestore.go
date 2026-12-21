@@ -8,6 +8,7 @@ package devicestore
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -115,6 +116,22 @@ func (store Store) SaveConfig(config replica.Config) error {
 	return atomicfile.Write(store.ConfigPath(), func(out io.Writer) error {
 		_, err := out.Write(data)
 		return err
+	})
+}
+
+// certificateFile is the certificate of a server that the device checked
+// with the setup string.
+const certificateFile = "server.pem"
+
+// SaveCertificate writes a certificate in DER as PEM, and returns its
+// path for replica.Config.CAFile.
+func (store Store) SaveCertificate(certificate []byte) (string, error) {
+	if err := os.MkdirAll(store.Dir, dirMode); err != nil {
+		return "", err
+	}
+	path := filepath.Join(store.Dir, certificateFile)
+	return path, atomicfile.Write(path, func(out io.Writer) error {
+		return pem.Encode(out, &pem.Block{Type: "CERTIFICATE", Bytes: certificate})
 	})
 }
 

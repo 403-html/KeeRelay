@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/403-html/keerelay/core/merge"
+	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/setup"
 	"github.com/403-html/keerelay/core/status"
 	"github.com/403-html/keerelay/core/vault"
 )
@@ -25,6 +27,18 @@ func TestErrorsKeepTheirMeaning(t *testing.T) {
 		if !errors.Is(err, item.err) || err.Error() != sent.Error() {
 			t.Errorf("error %v, want %v", err, sent)
 		}
+	}
+}
+
+// TestUntrustedKeepsItsHash sends the hash of a certificate that the
+// system does not trust.
+func TestUntrustedKeepsItsHash(t *testing.T) {
+	sent := fmt.Errorf("connect: %w", setup.Untrusted{Hash: "AAAA-BBBB"})
+	dir := serve(t, func(context.Context, Request) (Response, error) { return Response{}, sent })
+	var untrusted setup.Untrusted
+	err := Client{Dir: dir}.Connect(context.Background(), setup.Link{})
+	if !errors.As(err, &untrusted) || untrusted.Hash != "AAAA-BBBB" || !errors.Is(err, replica.ErrCertificate) {
+		t.Errorf("error %v", err)
 	}
 }
 
@@ -58,8 +72,10 @@ func TestRequests(t *testing.T) {
 		{Request{Command: Revisions}, func() error { _, err := client.Revisions(ctx); return err }},
 		{Request{Command: Restore, Revision: 5, SHA256: "aa"}, func() error { return client.Restore(ctx, 5, "aa") }},
 		{Request{Command: Others}, func() error { _, err := client.Others(ctx); return err }},
-		{Request{Command: Connect, Server: "one", Database: "two", Code: "three", CAFile: "four"},
-			func() error { return client.Connect(ctx, "one", "two", "three", "four") }},
+		{Request{Command: Connect, Server: "one", Database: "two", Code: "three", CAFile: "four", Hash: "five"},
+			func() error {
+				return client.Connect(ctx, setup.Link{Server: "one", Database: "two", Code: "three", CAFile: "four", Hash: "five"})
+			}},
 	} {
 		test.want.Version = Version
 		if err := test.call(); err != nil || !reflect.DeepEqual(*got, test.want) {

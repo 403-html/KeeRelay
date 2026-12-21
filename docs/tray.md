@@ -95,7 +95,7 @@ has the one action for it:
 | Open database | Open the file with the default program for `.kdbx`. |
 | History… | Show the old revisions and restore one. |
 | Settings, Automatic sync | The mark shows that the automatic sync is on. Click it to stop or start the automatic sync. |
-| Settings, Server connection… | Change the server address, or connect with a code. If the system does not trust the certificate of the server, the form asks for its file, for example `cert.pem`. |
+| Settings, Server connection… | Paste a setup string, or change the server address and connect with a code. If the system does not trust the certificate of the server, the tray shows its hash. Compare it with the output of `keerelay-server code`, or select the file of the certificate, for example `cert.pem`. |
 | Settings, Edit the settings file | Open `config.yaml`, for example for a key file. |
 | Settings, Forget the password | Remove the master password from the daemon. |
 | Settings, Add a copy… | Add another copy of the vault on this computer, for example on a USB drive. It asks for the file and a code. |

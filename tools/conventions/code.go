@@ -63,6 +63,9 @@ func checkFile(path string) ([]string, error) {
 		return nil, err
 	}
 	problems = append(problems, checkNames(fset, file)...)
+	if !strings.HasSuffix(path, "_test.go") {
+		problems = append(problems, checkLoops(fset, file)...)
+	}
 	lines := strings.Split(string(src), "\n")
 	for _, group := range file.Comments {
 		problems = append(problems, checkGroup(fset, group, lines)...)

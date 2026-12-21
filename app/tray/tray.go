@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/403-html/keerelay/core/merge"
+	"github.com/403-html/keerelay/core/setup"
 	"github.com/403-html/keerelay/core/status"
 	"github.com/403-html/keerelay/core/tray"
 	"github.com/403-html/keerelay/core/vault"
@@ -38,9 +39,10 @@ type Daemon interface {
 	Restore(ctx context.Context, number uint64, digest string) error
 	// Others returns the number of other active devices on the server.
 	Others(ctx context.Context) (int, error)
-	// Connect returns replica.ErrNoToken if it needs a code. caFile is a
-	// certificate that the system does not trust, or empty.
-	Connect(ctx context.Context, server, database, code, caFile string) error
+	// Connect returns replica.ErrNoToken if it needs a code. It returns a
+	// setup.Untrusted if the system does not trust the certificate, and
+	// setup.ErrMismatch if the certificate does not have the hash.
+	Connect(ctx context.Context, link setup.Link) error
 	// Leave revokes the copy on the server and forgets it. The warning
 	// tells if the server did not revoke it.
 	Leave(ctx context.Context) (string, error)

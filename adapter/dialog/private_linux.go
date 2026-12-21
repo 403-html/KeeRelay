@@ -58,7 +58,7 @@ func arguments(question tray.Question, height int) []string {
 // prints one line for each field, so the code is in no argument.
 func (Dialogs) Connect(ctx context.Context, prompt tray.Prompt) (tray.Connection, error) {
 	output, err := exec.CommandContext(ctx, program, "--forms", "--title", prompt.Title, "--text", promptText(prompt),
-		"--add-entry", "Server address", "--add-password", "Code", "--ok-label", prompt.Button,
+		"--add-entry", "Setup string or server address", "--add-password", "Code", "--ok-label", prompt.Button,
 		"--separator", "\n").Output()
 	if ctx.Err() != nil {
 		return tray.Connection{}, ctx.Err()

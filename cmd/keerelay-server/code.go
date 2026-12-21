@@ -159,8 +159,7 @@ func runControl(name, path string, args []string, out io.Writer) error {
 	case "code":
 		var code vault.Code
 		if err = controlCall(client, http.MethodPost, "/code", &code); err == nil {
-			_, _ = fmt.Fprintf(out, "Code: %s\nIt adds one device. It works until %s.\n",
-				code.Text, code.Expires.Format(timeLayout+" MST"))
+			printCode(out, conf, code)
 		}
 	case "devices":
 		var rows []deviceRow

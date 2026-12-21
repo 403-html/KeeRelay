@@ -91,3 +91,25 @@ func TestCheckCode(t *testing.T) {
 		t.Errorf("good.go has problems:\n%s", all)
 	}
 }
+
+// TestCheckLoops finds a loop that appends without range or counter. A
+// counter, a loop without append and a test are good.
+func TestCheckLoops(t *testing.T) {
+	dir := t.TempDir()
+	hdr := header[0] + "\n" + header[1] + "2026 " + holder + "\n\n"
+	files := map[string]string{
+		"grow.go": hdr + "package p\n\nfunc Grow(list []int) []int {\n\tfor len(list) > 0 {\n\t\tlist = append(list, 1)\n\t}\n\treturn list\n}\n",
+		"count.go": hdr + "package p\n\nfunc Count(list []int) []int {\n\tfor index := 0; index < 3; index++ {\n" +
+			"\t\tlist = append(list, index)\n\t}\n\tfor len(list) > 0 {\n\t\tlist = list[1:]\n\t}\n\treturn list\n}\n",
+		"grow_test.go": hdr + "package p\n\nfunc grows(list []int) []int {\n\tfor {\n\t\tlist = append(list, 1)\n\t}\n}\n",
+	}
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	problems, err := checkCode(dir)
+	if err != nil || len(problems) != 1 || !strings.Contains(problems[0], "grow.go:7:2: loop appends") {
+		t.Errorf("problems %q: %v", problems, err)
+	}
+}

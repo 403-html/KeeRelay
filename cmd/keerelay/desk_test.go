@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/403-html/keerelay/adapter/httpclient"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/403-html/keerelay/adapter/ipc"
 	"github.com/403-html/keerelay/core/merge"
 	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/setup"
 	"github.com/403-html/keerelay/core/status"
 	"github.com/403-html/keerelay/core/vault"
 )
@@ -128,11 +130,11 @@ func TestDeskCountsDevices(t *testing.T) {
 		t.Errorf("Others() of a revoked device: %v", err)
 	}
 	// A new code connects the device again.
-	if err := travel.client().Connect(ctx, "", "", "", ""); !errors.Is(err, replica.ErrNoToken) {
+	if err := travel.client().Connect(ctx, setup.Link{Server: "", Database: "", Code: ""}); !errors.Is(err, replica.ErrNoToken) {
 		t.Errorf("error %v", err)
 	}
 	code := newCode(t, travel.handler)
-	check(t, travel.client().Connect(ctx, "", "", code, ""))
+	check(t, travel.client().Connect(ctx, setup.Link{Server: "", Database: "", Code: code}))
 	travel.wait(status.Synced, always)
 	for _, side := range []*background{home, travel} {
 		side.stop()
@@ -149,19 +151,19 @@ func TestDeskSetsUpADevice(t *testing.T) {
 	background, ctx := machine.startDaemon(), context.Background()
 	desk := background.client()
 	background.wait(status.Error, always)
-	if err := desk.Connect(ctx, "http://example.com", machine.path, "123-456", ""); err == nil {
+	if err := desk.Connect(ctx, setup.Link{Server: "http://example.com", Database: machine.path, Code: "123-456"}); err == nil {
 		t.Error("an address without TLS is not an error")
 	}
-	if err := desk.Connect(ctx, serverURL, machine.path, "wrong", ""); !errors.Is(err, vault.ErrNotACode) {
+	if err := desk.Connect(ctx, setup.Link{Server: serverURL, Database: machine.path, Code: "wrong"}); !errors.Is(err, vault.ErrNotACode) {
 		t.Errorf("error %v", err)
 	}
-	if err := desk.Connect(ctx, serverURL, machine.path, "999-999", ""); !errors.Is(err, vault.ErrUnauthorized) {
+	if err := desk.Connect(ctx, setup.Link{Server: serverURL, Database: machine.path, Code: "999-999"}); !errors.Is(err, vault.ErrUnauthorized) {
 		t.Errorf("error %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(machine.env[envDir], "config.yaml")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a failed connection wrote the settings: %v", err)
 	}
-	check(t, desk.Connect(ctx, serverURL, machine.path, newCode(t, machine.handler), ""))
+	check(t, desk.Connect(ctx, setup.Link{Server: serverURL, Database: machine.path, Code: newCode(t, machine.handler)}))
 	background.wait(status.Synced, background.revision(1))
 	if _, err := ipc.Call(ctx, desk.Dir, ipc.Request{Command: "what"}); err == nil {
 		t.Error("an unknown command is not an error")
@@ -208,7 +210,7 @@ func TestCodes(t *testing.T) {
 		t.Errorf("a new device has the cause %q", report.Cause)
 	}
 	desk := background.client()
-	check(t, desk.Connect(ctx, serverURL, phone.path, newCode(t, home.handler), ""))
+	check(t, desk.Connect(ctx, setup.Link{Server: serverURL, Database: phone.path, Code: newCode(t, home.handler)}))
 	if phone.secret() != "first-pass" {
 		t.Error("the phone did not get the database")
 	}
@@ -217,4 +219,46 @@ func TestCodes(t *testing.T) {
 	tablet.want(tablet.run(exitOK, "init", "-server", serverURL, "-name", "tablet", tablet.path), `"tablet"`)
 	tablet.env[envDir] = filepath.Join(tablet.dir, "other")
 	tablet.want(tablet.run(exitError, "init", "-server", serverURL, filepath.Join(tablet.dir, "other.kdbx")), "A code works one time")
+}
+
+// TestDeskChecksTheHash keeps the certificate of a setup string. With
+// another hash, it does not send the code.
+func TestDeskChecksTheHash(t *testing.T) {
+	t.Parallel()
+	machine := newMachine(t, newHandler(t, &bytes.Buffer{}))
+	machine.peeked = httpclient.Peeked{Certificate: []byte("certificate")}
+	machine.create()
+	background, ctx := machine.startDaemon(), context.Background()
+	desk := background.client()
+	background.wait(status.Error, always)
+	code := newCode(t, machine.handler)
+	link := setup.Link{Server: serverURL, Database: machine.path, Code: code, Hash: "AAAA-AAAA-AAAA-AAAA"}
+	if err := desk.Connect(ctx, link); !errors.Is(err, setup.ErrMismatch) {
+		t.Fatalf("another hash: %v", err)
+	}
+	link.Hash = setup.Hash(machine.peeked.Certificate)
+	check(t, desk.Connect(ctx, link))
+	background.wait(status.Synced, background.revision(1))
+	settings, err := os.ReadFile(filepath.Join(machine.env[envDir], "config.yaml"))
+	pemFile := filepath.Join(machine.env[envDir], "server.pem")
+	if _, statErr := os.Stat(pemFile); err != nil || statErr != nil || !strings.Contains(string(settings), pemFile) {
+		t.Errorf("settings %q: %v, %v", settings, err, statErr)
+	}
+}
+
+// TestUntrustedHash adds the hash only to a certificate that the system
+// does not trust.
+func TestUntrustedHash(t *testing.T) {
+	machine := newMachine(t, newHandler(t, &bytes.Buffer{}))
+	machine.peeked = httpclient.Peeked{Certificate: []byte("certificate")}
+	program := machine.program(&bytes.Buffer{})
+	var untrusted setup.Untrusted
+	err := program.untrusted(t.Context(), serverURL, replica.ErrCertificate)
+	if !errors.As(err, &untrusted) || untrusted.Hash != setup.Hash([]byte("certificate")) {
+		t.Errorf("error %v", err)
+	}
+	machine.peeked.Trusted = true
+	if err := program.untrusted(t.Context(), serverURL, replica.ErrCertificate); errors.As(err, &untrusted) {
+		t.Errorf("a trusted certificate has a hash: %v", err)
+	}
 }

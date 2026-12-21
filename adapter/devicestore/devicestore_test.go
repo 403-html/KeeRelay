@@ -4,6 +4,7 @@
 package devicestore
 
 import (
+	"encoding/pem"
 	"errors"
 	"io/fs"
 	"os"
@@ -168,5 +169,18 @@ func TestUnreadableCopies(t *testing.T) {
 		if _, err := store.Copies(); err == nil {
 			t.Error("an unreadable directory is not an error")
 		}
+	}
+}
+
+func TestSaveCertificate(t *testing.T) {
+	store := Store{Dir: filepath.Join(t.TempDir(), "new")}
+	path, err := store.SaveCertificate([]byte("der"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	block, _ := pem.Decode(data)
+	if err != nil || block == nil || block.Type != "CERTIFICATE" || string(block.Bytes) != "der" || filepath.Dir(path) != store.Dir {
+		t.Errorf("%s has %q: %v", path, data, err)
 	}
 }

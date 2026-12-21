@@ -17,6 +17,7 @@ import (
 	"codeberg.org/puregotk/puregotk/v4/adw"
 	"codeberg.org/puregotk/puregotk/v4/gio"
 	"codeberg.org/puregotk/puregotk/v4/glib"
+	"codeberg.org/puregotk/puregotk/v4/gobject"
 	"codeberg.org/puregotk/puregotk/v4/gtk"
 
 	"github.com/403-html/keerelay/adapter/uihelper"
@@ -58,6 +59,7 @@ type session struct {
 	onIdle     glib.SourceFunc
 	onClick    func(gtk.Button)
 	onEnter    func(adw.EntryRow)
+	onNotify   func(gobject.Object, uintptr)
 	onRow      func(gtk.ListBox, uintptr)
 	onClose    func(gtk.Window) bool
 	onFile     gio.AsyncReadyCallback
@@ -83,6 +85,11 @@ func (shown *session) handlers() {
 	shown.onIdle = func(uintptr) bool { shown.next(); return false }
 	shown.onClick = func(button gtk.Button) { shown.page.click(button.GoPointer()) }
 	shown.onEnter = func(adw.EntryRow) { shown.page.click(shown.page.primary) }
+	shown.onNotify = func(gobject.Object, uintptr) {
+		if shown.page.typed != nil {
+			shown.page.typed()
+		}
+	}
 	shown.onRow = func(_ gtk.ListBox, row uintptr) {
 		shown.page.pickRow(int(gtk.ListBoxRowNewFromInternalPtr(row).GetIndex()))
 	}
