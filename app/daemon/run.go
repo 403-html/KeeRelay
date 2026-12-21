@@ -157,7 +157,11 @@ func (service *Service) attempt(ctx context.Context) {
 // settle waits until no program writes the file. A file can be missing
 // for a short time while a program saves it.
 func (service *Service) settle(ctx context.Context) error {
-	stamp := service.config.Vault.Stamp()
+	stamp, err := service.config.Vault.Stamp()
+	if err != nil {
+		// Without a file in the settings, there is nothing to wait for.
+		return err
+	}
 	if stamp == service.settled {
 		return nil
 	}
@@ -166,7 +170,10 @@ func (service *Service) settle(ctx context.Context) error {
 		if err := pause(ctx, service.config.Settle); err != nil {
 			return err
 		}
-		next := service.config.Vault.Stamp()
+		next, err := service.config.Vault.Stamp()
+		if err != nil {
+			return err
+		}
 		if next == stamp && next != "" {
 			service.settled = stamp
 			return nil

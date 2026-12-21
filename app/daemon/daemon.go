@@ -18,8 +18,8 @@ import (
 // uses the current settings, so a change of them needs no restart.
 type Vault interface {
 	// Stamp changes when a program writes the database. It is empty if
-	// the file is missing.
-	Stamp() string
+	// the file is missing. The error tells that the settings have no file.
+	Stamp() (string, error)
 	// InSync compares the digest of the file with the last sync. It also
 	// compares the revision number, if it is not 0.
 	InSync(number uint64) bool
