@@ -34,43 +34,65 @@ func find(items []tray.Item, action tray.Action) tray.Item {
 
 func TestStates(t *testing.T) {
 	for _, test := range []struct {
-		report             status.Report
-		icon               tray.Icon
-		title, detail, fix string
-		remedy             tray.Remedy
+		report     status.Report
+		icon       tray.Icon
+		title, fix string
+		remedy     tray.Remedy
 	}{
 		{status.Report{State: status.Synced, Revision: 42, Checked: now.Add(-time.Hour)},
-			tray.IconSynced, "✓  Synced", "Revision 42, checked 11:00", "", tray.None},
-		{status.Report{State: status.Synchronizing}, tray.IconSyncing, "↻  Synchronizing", "Looking for changes", "", tray.None},
+			tray.IconSynced, "Synced · checked 11:00", "", tray.None},
+		{status.Report{State: status.Synchronizing}, tray.IconSyncing, "Syncing…", "", tray.None},
+		{status.Report{State: status.Pending}, tray.IconSyncing, "Syncing…", "", tray.None},
 		{status.Report{State: status.Offline, Failing: now.Add(-24 * time.Hour)},
-			tray.IconOffline, "–  Offline", "No connection since 2026-12-19 12:00", "", tray.None},
-		{status.Report{State: status.Waiting}, tray.IconWaiting, "…  Waiting", "Another program uses the database", "", tray.None},
-		{status.Report{State: status.Conflict, Conflicts: 1},
-			tray.IconConflict, "!  Conflict", "Both sides changed the same data", "Review 1 conflict…", tray.Review},
+			tray.IconOffline, "Offline · since 2026-12-19 12:00", "", tray.None},
+		{status.Report{State: status.Waiting}, tray.IconWaiting, "Waiting · another program uses the database", "", tray.None},
+		{status.Report{State: status.Away}, tray.IconOffline, "File not there", "", tray.None},
+		{status.Report{State: status.Conflict, Conflicts: 1}, tray.IconConflict, "Conflict", "Review 1 conflict…", tray.Review},
 		{status.Report{State: status.Offline, Conflicts: 2},
-			tray.IconOffline, "–  Offline", "No connection since never", "Review 2 conflicts…", tray.Review},
-		{status.Report{State: status.Locked}, tray.IconLocked, "⚿  Locked", "A merge needs the master password", "Unlock…", tray.Unlock},
-		{status.Report{State: status.Paused, Paused: true}, tray.IconPaused, "‖  Paused", "The automatic sync is off", "", tray.None},
+			tray.IconOffline, "Offline · since never", "Review 2 conflicts…", tray.Review},
+		{status.Report{State: status.Locked}, tray.IconLocked, "Locked", "Unlock…", tray.Unlock},
+		{status.Report{State: status.Paused, Paused: true}, tray.IconPaused, "Paused", "", tray.None},
 		{status.Report{State: status.Paused, Paused: true, Cause: status.CauseLocked, Message: "no password"},
-			tray.IconPaused, "‖  Paused", "no password", "Unlock…", tray.Unlock},
-		{status.Report{State: status.Error, Message: "one\ntwo"}, tray.IconError, "✕  Error", "one two", "", tray.None},
+			tray.IconPaused, "Paused · no password", "Unlock…", tray.Unlock},
+		{status.Report{State: status.Error, Message: "one\ntwo"}, tray.IconError, "Error · one two", "", tray.None},
 		{status.Report{State: status.Error, Cause: status.CauseSetup, Message: "run init"},
-			tray.IconOffline, "–  Not set up", "This device has no server yet", "Set up this device…", tray.Connect},
+			tray.IconOffline, "Not set up", "Set up this device…", tray.Connect},
 		{status.Report{State: status.Paused, Paused: true, Cause: status.CauseSetup},
-			tray.IconOffline, "–  Not set up", "This device has no server yet", "Set up this device…", tray.Connect},
-		{status.Report{State: status.Error, Cause: status.CauseAccess}, tray.IconError, "✕  Error", "", "Connect again…", tray.Connect},
+			tray.IconOffline, "Not set up", "Set up this device…", tray.Connect},
+		{status.Report{State: status.Error, Cause: status.CauseAccess}, tray.IconError, "Error", "Connect again…", tray.Connect},
 		{status.Report{State: status.Error, Cause: status.CauseRestored},
-			tray.IconError, "✕  Error", "", "Accept the restored revision…", tray.Accept},
-		{status.Report{State: "new"}, tray.IconError, "✕  Error", "Looking for changes", "", tray.None},
+			tray.IconError, "Error", "Accept the restored revision…", tray.Accept},
+		{status.Report{State: "new"}, tray.IconError, "Error", "", tray.None},
 	} {
 		view := tray.View{Running: true, Report: test.report}
 		menu := view.Menu(now)
 		fix := find(menu.Items, tray.Fix)
-		if menu.Icon != test.icon || menu.Items[0].Title != test.title || menu.Items[1].Title != test.detail && test.detail != "" {
-			t.Errorf("%s: icon %s, title %q, detail %q", test.report.State, menu.Icon, menu.Items[0].Title, menu.Items[1].Title)
+		if menu.Icon != test.icon || menu.Items[0].Title != test.title {
+			t.Errorf("%s: icon %s, title %q", test.report.State, menu.Icon, menu.Items[0].Title)
 		}
 		if view.Remedy() != test.remedy || fix.Hidden != (test.fix == "") || !fix.Hidden && fix.Title != test.fix {
 			t.Errorf("%s: remedy %q, item %+v", test.report.State, view.Remedy(), fix)
+		}
+	}
+}
+
+// TestStarting shows a sync from the click until the daemon reports.
+func TestStarting(t *testing.T) {
+	for _, test := range []struct {
+		view tray.View
+		icon tray.Icon
+	}{
+		{tray.View{Running: true, Starting: true, Report: status.Report{State: status.Synced}}, tray.IconSyncing},
+		{tray.View{Running: true, Starting: true, Report: status.Report{State: status.Paused, Paused: true}}, tray.IconSyncing},
+		{tray.View{Running: true, Report: status.Report{State: status.Synchronizing}}, tray.IconSyncing},
+		{tray.View{Starting: true}, tray.IconStopped},
+		{tray.View{Running: true, Starting: true, Report: status.Report{State: status.Error, Cause: status.CauseSetup}}, tray.IconOffline},
+	} {
+		menu := test.view.Menu(now)
+		sync := find(menu.Items, tray.Sync)
+		busy := test.icon == tray.IconSyncing
+		if menu.Icon != test.icon || busy && menu.Items[0].Title != "Syncing…" || !sync.Disabled || sync.Title != "Sync now" {
+			t.Errorf("%+v: icon %s, title %q, item %+v", test.view, menu.Icon, menu.Items[0].Title, sync)
 		}
 	}
 }
@@ -116,7 +138,7 @@ func TestWithoutADaemon(t *testing.T) {
 		t.Errorf("tooltip %q", got)
 	}
 	problem := tray.View{Problem: strings.Repeat("ż", 80)}.Menu(now)
-	if got := []rune(problem.Items[1].Title); problem.Icon != tray.IconError || len(got) != 60 || got[59] != '…' {
+	if got := []rune(problem.Items[0].Title); problem.Icon != tray.IconError || len(got) != 56 || got[55] != '…' {
 		t.Errorf("a long problem has %d characters", len(got))
 	}
 }
@@ -150,7 +172,7 @@ func TestSettingsOfANewDevice(t *testing.T) {
 	}
 	// Settings is the item before Quit.
 	settings := setup.Items[len(setup.Items)-2].Items
-	if first := settings[0]; !first.Hidden || settings[5].Action != tray.Diagnostics || settings[6].Title != "" {
+	if first := settings[0]; !first.Hidden || settings[6].Action != tray.Diagnostics || settings[7].Title != "" {
 		t.Errorf("settings %+v", settings)
 	}
 }

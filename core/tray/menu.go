@@ -6,7 +6,6 @@
 package tray
 
 import (
-	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -87,53 +86,56 @@ type View struct {
 	LoginHidden bool
 	// Copy is true for a copy other than the main copy.
 	Copy bool
+	// Starting is true from a click on "Sync now" until the daemon reports.
+	Starting bool
 }
 
 // look is how the tray shows a state.
 type look struct {
-	icon  Icon
-	glyph string
-	name  string
+	icon Icon
+	name string
 }
 
 var looks = map[status.State]look{
-	status.Synced:        {IconSynced, "✓", "Synced"},
-	status.Synchronizing: {IconSyncing, "↻", "Synchronizing"},
-	status.Pending:       {IconSyncing, "↻", "Pending"},
-	status.Waiting:       {IconWaiting, "…", "Waiting"},
-	status.Away:          {IconOffline, "–", "File not there"},
-	status.Offline:       {IconOffline, "–", "Offline"},
-	status.Paused:        {IconPaused, "‖", "Paused"},
-	status.Locked:        {IconLocked, "⚿", "Locked"},
-	status.Conflict:      {IconConflict, "!", "Conflict"},
-	status.Error:         {IconError, "✕", "Error"},
+	status.Synced:        {IconSynced, "Synced"},
+	status.Synchronizing: {IconSyncing, syncing},
+	status.Pending:       {IconSyncing, syncing},
+	status.Waiting:       {IconWaiting, "Waiting"},
+	status.Away:          {IconOffline, "File not there"},
+	status.Offline:       {IconOffline, "Offline"},
+	status.Paused:        {IconPaused, "Paused"},
+	status.Locked:        {IconLocked, "Locked"},
+	status.Conflict:      {IconConflict, "Conflict"},
+	status.Error:         {IconError, "Error"},
 }
 
+// syncing is the name of a sync that runs or starts soon.
+const syncing = "Syncing…"
+
 var (
-	stopped = look{IconStopped, "■", "Not running"}
+	stopped = look{IconStopped, "Not running"}
 	// A new device is not a problem, so it is not red.
-	notSetUp = look{IconOffline, "–", "Not set up"}
-	broken   = look{IconError, "✕", "Error"}
+	notSetUp = look{IconOffline, "Not set up"}
+	broken   = look{IconError, "Error"}
 )
 
 // Menu returns the menu. now is in the time zone of the user.
 func (view View) Menu(now time.Time) Menu {
 	look := view.look()
-	title := look.glyph + "  " + look.name
+	title := look.name
+	if detail := view.detail(now); detail != "" {
+		title += " · " + detail
+	}
+	busy := look.icon == IconSyncing
 	return Menu{
 		// Some panels show markup in a tooltip, so it has no text of a server.
 		Icon: look.icon, Tooltip: "KeeRelay: " + look.name, State: look.name, Database: view.Database,
 		Items: []Item{
 			{Action: Diagnostics, Title: title},
-			{Action: Diagnostics, Title: view.detail(now), Disabled: true},
 			{Action: Fix, Title: view.remedyTitle(), Hidden: view.Remedy() == None},
 			{},
-			{Action: Sync, Title: "Sync now", Disabled: !view.linked()},
-			{
-				Action: Pause, Title: "Automatic sync", Disabled: !view.linked(),
-				Checkbox: true, Checked: view.Running && !view.Report.Paused,
-			},
-			{},
+			// The first line already says that a sync runs.
+			{Action: Sync, Title: "Sync now", Disabled: !view.linked() || busy},
 			{Action: Open, Title: "Open database", Disabled: view.Database == ""},
 			{Action: History, Title: "History…", Disabled: !view.linked()},
 			{},
@@ -148,6 +150,10 @@ func (view View) Menu(now time.Time) Menu {
 func (view View) settings() []Item {
 	setup := view.setup()
 	return []Item{
+		{
+			Action: Pause, Title: "Automatic sync", Disabled: !view.linked(), Hidden: setup,
+			Checkbox: true, Checked: view.Running && !view.Report.Paused,
+		},
 		// "Set up this device…" in the menu does the same.
 		{Action: Server, Title: "Server connection…", Disabled: !view.Running, Hidden: setup},
 		{Action: ConfigFile, Title: "Edit the settings file", Disabled: view.Database == "", Hidden: setup},
@@ -173,6 +179,9 @@ func (view View) look() look {
 	}
 	if view.setup() {
 		return notSetUp
+	}
+	if view.Starting {
+		return looks[status.Synchronizing]
 	}
 	if look, ok := looks[view.Report.State]; ok {
 		return look
@@ -245,39 +254,30 @@ func (view View) remedyTitle() string {
 
 // maxDetail is the longest reason in the menu, in characters. The
 // diagnostics have the full text.
-const maxDetail = 60
+const maxDetail = 48
 
-// detail explains the state in one line.
+// detail adds to the name of the state on its line, or is empty. The
+// item of the remedy explains the other states.
 func (view View) detail(now time.Time) string {
 	report := view.Report
 	switch {
 	case view.Problem != "":
 		return shorten(view.Problem)
-	case !view.Running:
-		return "There is no automatic sync"
-	case view.setup():
-		return "This device has no server yet"
+	case !view.Running, view.setup(), view.Starting:
+		return ""
 	}
 	switch report.State {
 	case status.Synced:
-		return fmt.Sprintf("Revision %d, checked %s", report.Revision, clock(report.Checked, now))
+		return "checked " + clock(report.Checked, now)
 	case status.Offline:
-		return "No connection since " + clock(report.Failing, now)
-	case status.Paused:
+		return "since " + clock(report.Failing, now)
+	case status.Paused, status.Error:
 		// The last sync of the user possibly failed.
-		return cmp.Or(shorten(report.Message), "The automatic sync is off")
-	case status.Error:
-		return cmp.Or(shorten(report.Message), "There is no reason")
+		return shorten(report.Message)
+	case status.Waiting:
+		return "another program uses the database"
 	}
-	return cmp.Or(stateTexts[report.State], "Looking for changes")
-}
-
-// stateTexts explain the states that have no other data.
-var stateTexts = map[status.State]string{
-	status.Conflict: "Both sides changed the same data",
-	status.Locked:   "A merge needs the master password",
-	status.Waiting:  "Another program uses the database",
-	status.Away:     "The database file is not there, for example on a drive",
+	return ""
 }
 
 // shorten makes one short line from a text of the server or the daemon.

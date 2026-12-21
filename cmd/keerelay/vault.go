@@ -34,12 +34,12 @@ type linkedVault struct {
 }
 
 // Stamp implements daemon.Vault.
-func (linked linkedVault) Stamp() string {
+func (linked linkedVault) Stamp() (string, error) {
 	config, err := linked.program.config()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return dbfile.Store{}.Stamp(config.Database)
+	return dbfile.Store{}.Stamp(config.Database), nil
 }
 
 // paths returns the database and the lock files next to it.

@@ -112,6 +112,9 @@ type Service struct {
 	// The lock protects the fields below.
 	lock sync.Mutex
 	view tray.View
+	// sent is true when the daemon got the sync of a click. Its next
+	// report shows the sync, so it ends view.Starting.
+	sent bool
 }
 
 // New returns a tray client.
@@ -143,7 +146,8 @@ func (service *Service) Run(ctx context.Context) {
 // lost shows that there is no daemon, or another version of it.
 func (service *Service) lost(err error) {
 	service.update(func(view *tray.View) {
-		view.Running, view.Problem, view.Report = false, "", status.Report{}
+		view.Running, view.Problem, view.Report, view.Starting = false, "", status.Report{}, false
+		service.sent = false
 		if !errors.Is(err, status.ErrNotRunning) {
 			view.Problem = err.Error()
 		}
@@ -151,7 +155,12 @@ func (service *Service) lost(err error) {
 }
 
 func (service *Service) received(report status.Report) {
-	service.update(func(view *tray.View) { view.Running, view.Problem, view.Report = true, "", report })
+	service.update(func(view *tray.View) {
+		view.Running, view.Problem, view.Report = true, "", report
+		if service.sent {
+			view.Starting, service.sent = false, false
+		}
+	})
 	if notice := service.notices.Next(report, service.config.Now()); notice != "" {
 		service.notify(notice)
 	}

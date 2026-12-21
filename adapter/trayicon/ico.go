@@ -24,7 +24,7 @@ const (
 
 // ICO returns the icon for Windows. It has one image without compression,
 // because not all parts of Windows read a small PNG in an ICO file.
-func ICO(icon tray.Icon) ([]byte, error) {
+func ICO(icon tray.Icon, panel Panel) ([]byte, error) {
 	const pixels = Size * Size * bitsInPixel / byteBits
 	var out bytes.Buffer
 	parts := []any{
@@ -41,7 +41,7 @@ func ICO(icon tray.Icon) ([]byte, error) {
 			return nil, err
 		}
 	}
-	image := Image(icon)
+	image := Image(icon, panel)
 	for i := range Size {
 		for column := range Size {
 			// The last row comes first.

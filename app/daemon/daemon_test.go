@@ -97,15 +97,21 @@ func (world *world) now() time.Time {
 	return time.Now().Add(world.offset)
 }
 
+// unset is a stamp of settings without a database.
+const unset = "unset"
+
 // Stamp returns the stamps in their order, and then the last one again.
-func (world *world) Stamp() string {
+func (world *world) Stamp() (string, error) {
 	world.lock.Lock()
 	defer world.lock.Unlock()
 	stamp := world.stamps[0]
 	if len(world.stamps) > 1 {
 		world.stamps = world.stamps[1:]
 	}
-	return stamp
+	if stamp == unset {
+		return "", replica.ErrNotConfigured
+	}
+	return stamp, nil
 }
 
 func (world *world) InSync(number uint64) bool {
@@ -796,3 +802,23 @@ func TestSyncNowWhileTheFileChanges(t *testing.T) {
 }
 
 func pauseNow(service *daemon.Service) { _ = service.Pause() }
+
+// TestNoFileInTheSettings does not wait for a file after the user removed
+// the copy, also not in the middle of a wait.
+func TestNoFileInTheSettings(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.settled()
+		world.with(func() { world.stamps, world.err = []string{unset}, replica.ErrNotConfigured })
+		world.service.Sync()
+		world.wantSyncs(world.wait(0), 0)
+		if report := world.service.Report(); report.State != status.Error || report.Cause != status.CauseSetup {
+			t.Fatalf("report %+v at once", report)
+		}
+		world.with(func() { world.stamps = []string{"two", unset} })
+		world.service.Sync()
+		world.wantSyncs(world.wait(settle), 0)
+		if report := world.service.Report(); report.State != status.Error || report.Cause != status.CauseSetup {
+			t.Errorf("report %+v after one look", report)
+		}
+	})
+}

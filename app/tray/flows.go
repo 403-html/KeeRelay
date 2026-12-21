@@ -26,7 +26,7 @@ type flow struct {
 
 var flows = map[tray.Action]flow{
 	tray.Fix:         {(*Service).fix, true},
-	tray.Sync:        {func(service *Service, ctx context.Context) error { return service.config.Daemon.Sync(ctx) }, false},
+	tray.Sync:        {(*Service).syncNow, false},
 	tray.Pause:       {(*Service).togglePause, false},
 	tray.Open:        {(*Service).open, false},
 	tray.History:     {(*Service).history, true},
@@ -94,6 +94,20 @@ func (service *Service) resumeWork(ctx context.Context) error {
 		return nil
 	}
 	return service.config.Daemon.Sync(ctx)
+}
+
+// syncNow shows the sync at once. The daemon reports it only when the
+// sync starts.
+func (service *Service) syncNow(ctx context.Context) error {
+	service.update(func(view *tray.View) { view.Starting = true })
+	err := service.config.Daemon.Sync(ctx)
+	service.lock.Lock()
+	service.sent = err == nil
+	service.lock.Unlock()
+	if err != nil {
+		service.update(func(view *tray.View) { view.Starting = false })
+	}
+	return err
 }
 
 func (service *Service) togglePause(ctx context.Context) error {
