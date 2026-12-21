@@ -67,32 +67,45 @@ and all settings.
 
 ### 2. Install the client
 
-You need Go on the device. Build the daemon and the tray icon:
+**Caution:** The edge prerelease is the latest build of `main`. It is not
+a tested release.
+
+1. Download the archive for your system from the
+   [edge prerelease](https://github.com/403-html/keerelay/releases/tag/edge).
+2. Unpack it into a folder that stays, for example `~/Apps/keerelay`.
+3. If you made the certificate yourself, copy `deploy/certs/cert.pem` from
+   the server to the device. The setup asks for it.
+
+<details>
+<summary>Build the programs yourself</summary>
+
+You need Go and `make`:
 
 ```sh
 git clone https://github.com/403-html/keerelay.git
 cd keerelay
-go build -o keerelay ./cmd/keerelay
-go build -o keerelay-tray ./cmd/keerelay-tray
+make dist
 ```
 
-If you made the certificate yourself, copy `deploy/certs/cert.pem` from
-the server to the device. The setup asks for it.
+The archive is in `dist/`. On Linux, keep `keerelay-ui` in the same folder
+as `keerelay`. It shows the windows of the tray.
+
+</details>
 
 ### 3. Connect each device
 
-1. Start the tray icon with `./keerelay-tray -daemon`. It also starts the
-   daemon.
-2. In the menu, click **Set up this device…**.
-3. Select your database, or select **Download it** on a new device.
-4. On the server, run this in `deploy` to get a code:
+1. Open `keerelay`, for example with a double click in your file manager.
+   It shows an icon in the tray and starts the daemon.
+2. On the server, run this in `deploy` to get a code:
 
    ```sh
    docker compose exec keerelay /keerelay-server code
    ```
 
-5. In the form, type the server address, for example
-   `https://nas.local:8443`, and the code.
+3. In the menu, click **Set up this device…**.
+4. Type the server address, for example `https://nas.local:8443`, and the
+   code.
+5. Select your database, or select **Download it** on a new device.
 
 The first device uploads its database, and each other device downloads
 it. A code works one time, for 20 minutes. Under **Settings**, select the
@@ -102,6 +115,9 @@ client is not tested on macOS and Windows yet.
 
 <details>
 <summary>Connect a device in a terminal</summary>
+
+To start only the tray icon from a terminal, run `./keerelay tray -daemon`.
+To connect without the tray, run:
 
 ```sh
 ./keerelay init -server https://nas.local:8443 -ca-file cert.pem ~/vault.kdbx

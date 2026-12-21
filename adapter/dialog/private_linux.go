@@ -56,9 +56,9 @@ func arguments(question tray.Question, height int) []string {
 
 // Connect shows one form with the address and the code. The program
 // prints one line for each field, so the code is in no argument.
-func (Dialogs) Connect(ctx context.Context, title, text string) (tray.Connection, error) {
-	output, err := exec.CommandContext(ctx, program, "--forms", "--title", title, "--text", text,
-		"--add-entry", "Server address", "--add-password", "Code", "--ok-label", "Connect",
+func (Dialogs) Connect(ctx context.Context, prompt tray.Prompt) (tray.Connection, error) {
+	output, err := exec.CommandContext(ctx, program, "--forms", "--title", prompt.Title, "--text", promptText(prompt),
+		"--add-entry", "Server address", "--add-password", "Code", "--ok-label", prompt.Button,
 		"--separator", "\n").Output()
 	if ctx.Err() != nil {
 		return tray.Connection{}, ctx.Err()

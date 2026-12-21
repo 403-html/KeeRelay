@@ -83,7 +83,7 @@ func (programs programs) Delete(name string) error {
 func newDesktop(t *testing.T, system string) Desktop {
 	t.Helper()
 	service, _ := newService(t, system)
-	return Desktop{Service: service, Registry: programs{}}
+	return Desktop{Service: service, Args: []string{"tray"}, Registry: programs{}}
 }
 
 func TestTrayLogin(t *testing.T) {
@@ -103,15 +103,17 @@ func TestTrayLogin(t *testing.T) {
 
 func TestTrayLoginContent(t *testing.T) {
 	for system, want := range map[string]string{
-		"linux":  `Exec=env "KEERELAY_CONFIG_DIR=/home/a <b> & \\$c" "/opt/my \\"\\$apps\\"/100%%/keerelay"`,
+		"linux":  `Exec=env "KEERELAY_CONFIG_DIR=/home/a <b> & \\$c" "/opt/my \\"\\$apps\\"/100%%/keerelay" "tray"`,
 		"darwin": "<string>/home/a &lt;b&gt; &amp; $c</string>",
+		// The launch agent starts the tray, not only the program.
+		"darwin ": "/keerelay</string><string>tray</string></array>",
 	} {
-		if got := newDesktop(t, system).content(); !strings.Contains(got, want) {
+		if got := newDesktop(t, strings.TrimSpace(system)).content(); !strings.Contains(got, want) {
 			t.Errorf("%s: the file does not have %s:\n%s", system, want, got)
 		}
 	}
 	desktop := newDesktop(t, "windows")
-	if err := desktop.Set(true); err != nil || !strings.HasSuffix(desktop.Registry.(programs)["keerelay"], `" -daemon`) {
+	if err := desktop.Set(true); err != nil || !strings.HasSuffix(desktop.Registry.(programs)["keerelay"], `" tray -daemon`) {
 		t.Errorf("programs %v, %v", desktop.Registry, err)
 	}
 }

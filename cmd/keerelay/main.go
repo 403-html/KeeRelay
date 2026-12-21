@@ -63,6 +63,7 @@ const usage = `Usage: keerelay [-copy <name>] <command> [flags] [arguments]
   daemon stop           Stop the running daemon
   pause, resume         Stop or start the automatic sync
   unlock, lock          Give the daemon the master password, or remove it
+  tray [-daemon]        Show the status and a menu in the system tray
 
 The settings are in config.yaml. "keerelay status" shows its path.
 -copy selects another copy of the vault on this computer, for example a USB
@@ -94,6 +95,18 @@ type program struct {
 	daemonTimes times
 	// manage runs a program of the service manager.
 	manage func(ctx context.Context, name string, args ...string) error
+	// fromDesktop reports if a file manager started the program, not a
+	// terminal. It can be nil.
+	fromDesktop func() bool
+}
+
+// defaults starts the tray and the daemon if a file manager opened
+// keerelay without a command. A terminal gets the usage.
+func (program *program) defaults(args []string) []string {
+	if len(args) == 0 && program.copyName == "" && program.fromDesktop != nil && program.fromDesktop() {
+		return []string{trayCommand, "-daemon"}
+	}
+	return args
 }
 
 // action runs one command with its flags and arguments.
@@ -113,6 +126,7 @@ var commands = map[string]command{
 	"status": {run: (*program).status, shared: true}, "daemon": {run: (*program).daemon, shared: true},
 	"pause": {run: (*program).pauseSync, shared: true}, "resume": {run: (*program).resumeSync, shared: true},
 	"unlock": {run: (*program).unlock, shared: true}, "lock": {run: (*program).lock, shared: true},
+	trayCommand: {run: (*program).tray, shared: true},
 }
 
 func main() {
@@ -125,7 +139,7 @@ func main() {
 		out: os.Stdout, errs: os.Stderr, getenv: os.Getenv,
 		secret: newPrompt(os.Stdin, os.Stderr).secret, transport: transport,
 		tokens: tokenstore.Store{}, pause: pause, lockTries: lockTries,
-		daemonTimes: defaultTimes, manage: autostart.Execute,
+		daemonTimes: defaultTimes, manage: autostart.Execute, fromDesktop: fromDesktop,
 	}
 	code := program.run(ctx, os.Args[1:])
 	stop()
@@ -153,6 +167,7 @@ func (program *program) run(ctx context.Context, args []string) int {
 		return program.exitCode(err)
 	}
 	program.copyName = name
+	args = program.defaults(args)
 	if len(args) == 0 {
 		_, _ = fmt.Fprint(program.errs, usage)
 		return exitError

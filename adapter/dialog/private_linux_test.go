@@ -34,10 +34,7 @@ func fake(t *testing.T, script string) string {
 }
 
 func TestPrivateText(t *testing.T) {
-	question := tray.Question{
-		Title: "Conflict", Text: "entry GitHub", Private: true,
-		First: "Keep this device", Second: "Keep the server", Cancel: "Later",
-	}
+	conflict := tray.Conflict{Title: "Conflict", Object: "entry", Name: "GitHub"}
 	for script, want := range map[string]struct {
 		first bool
 		err   error
@@ -48,14 +45,14 @@ func TestPrivateText(t *testing.T) {
 		"echo 'something else'; exit 255": {false, errors.ErrUnsupported},
 	} {
 		seen := fake(t, script)
-		first, err := Dialogs{}.Ask(context.Background(), question)
+		first, err := Dialogs{}.Choose(context.Background(), conflict)
 		if first != want.first || (err == nil) != (want.err == nil) ||
 			errors.Is(want.err, tray.ErrCancelled) != errors.Is(err, tray.ErrCancelled) {
 			t.Errorf("%s: %t, %v", script, first, err)
 		}
 		arguments, _ := os.ReadFile(seen)
 		input, _ := os.ReadFile(seen + ".input")
-		if strings.Contains(string(arguments), "GitHub") || string(input) != question.Text {
+		if strings.Contains(string(arguments), "GitHub") || string(input) != conflict.Text() {
 			t.Errorf("arguments %q, input %q", arguments, input)
 		}
 	}
@@ -68,13 +65,13 @@ func TestConnect(t *testing.T) {
 		"printf '\\n\\n'":               {},
 	} {
 		fake(t, script)
-		got, err := Dialogs{}.Connect(context.Background(), "title", "text")
+		got, err := Dialogs{}.Connect(context.Background(), tray.Prompt{Title: "title", Text: "text"})
 		if got != want || err != nil {
 			t.Errorf("%s: %+v, %v", script, got, err)
 		}
 	}
 	fake(t, "exit 1")
-	if _, err := (Dialogs{}).Connect(context.Background(), "title", "text"); !errors.Is(err, tray.ErrCancelled) {
+	if _, err := (Dialogs{}).Connect(context.Background(), tray.Prompt{Title: "title", Text: "text"}); !errors.Is(err, tray.ErrCancelled) {
 		t.Errorf("error %v", err)
 	}
 }
@@ -108,7 +105,7 @@ func TestFailIsPrivate(t *testing.T) {
 }
 
 func TestPickRefusesOptions(t *testing.T) {
-	_, err := Dialogs{}.Pick(context.Background(), tray.List{Rows: []string{"aa", "--text=evil"}})
+	_, err := Dialogs{}.Pick(context.Background(), tray.List{Rows: []tray.Line{{Title: "aa"}, {Title: "--text=evil"}}})
 	if !errors.Is(err, ErrRow) {
 		t.Errorf("error %v", err)
 	}

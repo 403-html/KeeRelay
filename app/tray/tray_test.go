@@ -67,6 +67,12 @@ type world struct {
 	warning string
 	// untrusted needs a CA file for Connect.
 	untrusted bool
+	// windows is the number of open windows of Begin. shown has it for
+	// each failure.
+	windows int
+	shown   []int
+	// broken is the error of Revisions.
+	broken error
 }
 
 func (world *world) Leave(context.Context) (string, error) {
@@ -134,7 +140,9 @@ func (world *world) Resolve(_ context.Context, key string, choice merge.Choice) 
 	return world.call("resolve %s %s", key, choice)
 }
 
-func (world *world) Revisions(context.Context) ([]vault.Revision, error) { return world.revisions, nil }
+func (world *world) Revisions(context.Context) ([]vault.Revision, error) {
+	return world.revisions, world.broken
+}
 
 func (world *world) Restore(_ context.Context, number uint64, digest string) error {
 	if world.locked {
@@ -179,14 +187,30 @@ func (world *world) Ask(_ context.Context, question tray.Question) (bool, error)
 // dialogs has the methods of the Dialogs port.
 type dialogs struct{ *world }
 
-func (dialogs dialogs) Connect(_ context.Context, _, text string) (tray.Connection, error) {
-	answer := dialogs.next(text)
+// Begin counts the windows that are open.
+func (dialogs dialogs) Begin(ctx context.Context) (context.Context, func()) {
+	dialogs.windows++
+	return ctx, func() { dialogs.windows-- }
+}
+
+func (dialogs dialogs) Connect(_ context.Context, prompt tray.Prompt) (tray.Connection, error) {
+	answer := dialogs.next(prompt.Problem + "\n" + prompt.Text)
 	return tray.Connection{Server: answer.text, Code: answer.code}, answer.err
 }
 
-func (dialogs dialogs) Secret(_ context.Context, _, text string) (string, error) {
-	answer := dialogs.next(text)
+func (dialogs dialogs) Secret(_ context.Context, prompt tray.Prompt) (string, error) {
+	answer := dialogs.next(prompt.Problem + "\n" + prompt.Text)
 	return answer.text, answer.err
+}
+
+func (dialogs dialogs) Choose(_ context.Context, conflict tray.Conflict) (bool, error) {
+	answer := dialogs.next(conflict.Title + "\n" + conflict.Text())
+	return answer.yes, answer.err
+}
+
+func (dialogs dialogs) Facts(_ context.Context, _ string, facts []tray.Fact) error {
+	dialogs.asked = append(dialogs.asked, tray.FactsText(facts))
+	return nil
 }
 
 func (dialogs dialogs) File(_ context.Context, _ string, create bool) (string, error) {
@@ -195,7 +219,11 @@ func (dialogs dialogs) File(_ context.Context, _ string, create bool) (string, e
 }
 
 func (dialogs dialogs) Pick(_ context.Context, list tray.List) (int, error) {
-	answer := dialogs.next(strings.Join(list.Rows, "\n"))
+	var rows []string
+	for _, row := range list.Rows {
+		rows = append(rows, row.Title)
+	}
+	answer := dialogs.next(strings.Join(rows, "\n"))
 	return answer.index, answer.err
 }
 
@@ -206,6 +234,7 @@ func (dialogs dialogs) Show(_ context.Context, _, text string) error {
 
 func (dialogs dialogs) Fail(_ context.Context, text string) error {
 	dialogs.failures = append(dialogs.failures, text)
+	dialogs.shown = append(dialogs.shown, dialogs.windows)
 	return nil
 }
 
@@ -261,7 +290,7 @@ func (world *world) click(action tray.Action, answers []answer, want ...string) 
 	world.t.Helper()
 	world.calls, world.asked, world.answers = nil, nil, answers
 	world.service.Click(context.Background(), action)
-	if !slices.Equal(world.calls, want) || len(world.answers) != 0 || len(world.failures) != 0 {
+	if !slices.Equal(world.calls, want) || len(world.answers) != 0 || len(world.failures) != 0 || world.windows != 0 {
 		world.t.Errorf("%s: calls %q, want %q. Unused answers %v, failures %q",
 			action, world.calls, want, world.answers, world.failures)
 	}
@@ -468,6 +497,17 @@ func TestConnectWithACertificate(t *testing.T) {
 		world.click(tray.Server, []answer{{text: "https://two", code: code}, {text: "/cert.pem"}}, "connect https://two ")
 		if !strings.Contains(world.asked[1], "file, create false") {
 			t.Errorf("dialogs %q", world.asked)
+		}
+	})
+}
+
+// TestErrorInTheWindow shows the error of a task in the window of the task.
+func TestErrorInTheWindow(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.broken = errors.New("no server")
+		world.service.Click(t.Context(), tray.History)
+		if !slices.Equal(world.failures, []string{"no server"}) || !slices.Equal(world.shown, []int{1}) || world.windows != 0 {
+			t.Errorf("failures %q in windows %v, open %d", world.failures, world.shown, world.windows)
 		}
 	})
 }

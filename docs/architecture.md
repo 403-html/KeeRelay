@@ -32,14 +32,16 @@ user interfaces. Adapters connect the domain to the outside world.
 | `adapter/traymenu` | Adapter | The icon and the menu in the tray. Implements `Screen`. |
 | `adapter/trayicon` | Adapter | Draws the icons. |
 | `adapter/dialog` | Adapter | The native dialogs. Implements `Dialogs`. |
+| `adapter/uihelper` | Adapter | Sends the dialogs to `keerelay-ui` through a pipe. Implements `Dialogs`, with `adapter/dialog` as the fallback. |
+| `adapter/gtkui` | Adapter | The GTK windows of `keerelay-ui`. Only `keerelay-ui` uses it, because it loads GTK at the start. |
 | `adapter/desktop` | Adapter | Notifications and other programs. Implements `Desktop`. |
 | `adapter/coredump` | Adapter | Turns off core dumps. |
 | `adapter/tokenstore` | Adapter | The credential store of the operating system. Implements `Tokens`. |
 | `adapter/httpclient` | Adapter | The client of the REST API and the event stream. Implements `Remote` and `Registrar`. |
 | `adapter/httpapi` | Driving adapter | The REST API and the event hub. The hub implements `Events`. |
 | `cmd/keerelay-merge` | Driving adapter | The command line. Connects the adapters to the service. |
-| `cmd/keerelay` | Driving adapter | The sync client and the daemon. Connects the adapters to the client use cases. |
-| `cmd/keerelay-tray` | Driving adapter | The tray client. Connects the adapters to `app/tray`. |
+| `cmd/keerelay` | Driving adapter | The sync client, the daemon and the tray client. Connects the adapters to the use cases. |
+| `cmd/keerelay-ui` | Driving adapter | The helper for the windows of the tray client on Linux. |
 | `cmd/keerelay-server` | Driving adapter | The server. Reads the configuration and connects the adapters. |
 
 ## Dependency rule

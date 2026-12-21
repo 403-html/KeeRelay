@@ -35,12 +35,25 @@ var ErrRow = errors.New("a row of the list starts with a minus sign")
 // Dialogs implements the tray.Dialogs port.
 type Dialogs struct{}
 
+// Begin does nothing. Each dialog has its own window.
+func (Dialogs) Begin(ctx context.Context) (context.Context, func()) { return ctx, func() {} }
+
 // Ask shows a question. It returns true for the first answer.
 func (Dialogs) Ask(ctx context.Context, question tray.Question) (bool, error) {
-	if question.Private {
-		return private(ctx, question, height)
-	}
 	return message(ctx, question)
+}
+
+// Choose shows a conflict. Its text has database content.
+func (Dialogs) Choose(ctx context.Context, conflict tray.Conflict) (bool, error) {
+	return private(ctx, tray.Question{
+		Title: conflict.Title, Text: conflict.Text(),
+		First: tray.KeepLocal, Second: tray.KeepRemote, Cancel: tray.Later,
+	}, height)
+}
+
+// Facts shows the facts as a text that the user can copy.
+func (dialogs Dialogs) Facts(ctx context.Context, title string, facts []tray.Fact) error {
+	return dialogs.Show(ctx, title, tray.FactsText(facts))
 }
 
 func message(ctx context.Context, question tray.Question) (bool, error) {
@@ -59,9 +72,18 @@ func message(ctx context.Context, question tray.Question) (bool, error) {
 }
 
 // Secret asks for a secret. The dialog does not show the characters.
-func (Dialogs) Secret(ctx context.Context, title, text string) (string, error) {
-	answer, err := zenity.Entry(text, zenity.Context(ctx), zenity.Title(title), zenity.HideText())
+func (Dialogs) Secret(ctx context.Context, prompt tray.Prompt) (string, error) {
+	answer, err := zenity.Entry(promptText(prompt), zenity.Context(ctx), zenity.Title(prompt.Title),
+		zenity.HideText(), zenity.OKLabel(prompt.Button))
 	return answer, result(err)
+}
+
+// promptText puts the problem first, so that the user sees it.
+func promptText(prompt tray.Prompt) string {
+	if prompt.Problem == "" {
+		return prompt.Text
+	}
+	return prompt.Problem + "\n\n" + prompt.Text
 }
 
 // File asks for a database, or with create for the path of a new one.
@@ -81,16 +103,20 @@ func (Dialogs) File(ctx context.Context, title string, create bool) (string, err
 
 // Pick shows a list and returns the index of the selected row.
 func (Dialogs) Pick(ctx context.Context, list tray.List) (int, error) {
+	var rows []string
+	for _, line := range list.Rows {
+		rows = append(rows, line.Title+"   "+line.Detail)
+	}
 	// The program reads such a row as an option.
-	if slices.ContainsFunc(list.Rows, func(row string) bool { return strings.HasPrefix(row, "-") }) {
+	if slices.ContainsFunc(rows, func(row string) bool { return strings.HasPrefix(row, "-") }) {
 		return 0, ErrRow
 	}
-	row, err := zenity.List(list.Text, list.Rows, zenity.Context(ctx), zenity.Title(list.Title),
+	row, err := zenity.List(list.Text, rows, zenity.Context(ctx), zenity.Title(list.Title),
 		zenity.OKLabel(list.Button), zenity.CancelLabel("Close"), zenity.Width(width), zenity.Height(height))
 	if err := result(err); err != nil {
 		return 0, err
 	}
-	index := slices.Index(list.Rows, row)
+	index := slices.Index(rows, row)
 	if index < 0 {
 		// The user pressed the button without a selected row.
 		return 0, tray.ErrCancelled

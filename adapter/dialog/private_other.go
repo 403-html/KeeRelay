@@ -26,11 +26,13 @@ func private(ctx context.Context, question tray.Question, _ int) (bool, error) {
 
 // Connect asks for the address and then for the code. These systems have
 // no dialog with two fields and own labels.
-func (dialogs Dialogs) Connect(ctx context.Context, title, text string) (tray.Connection, error) {
-	server, err := zenity.Entry(text+"\n\nServer address:", zenity.Context(ctx), zenity.Title(title))
+func (dialogs Dialogs) Connect(ctx context.Context, prompt tray.Prompt) (tray.Connection, error) {
+	server, err := zenity.Entry(promptText(prompt)+"\n\nServer address:", zenity.Context(ctx), zenity.Title(prompt.Title))
 	if err := result(err); err != nil {
 		return tray.Connection{}, err
 	}
-	code, err := dialogs.Secret(ctx, title, "Code. It can be empty for a connected device.")
+	code, err := dialogs.Secret(ctx, tray.Prompt{
+		Title: prompt.Title, Text: "Code. It can be empty for a connected device.", Button: prompt.Button,
+	})
 	return tray.Connection{Server: server, Code: code}, err
 }

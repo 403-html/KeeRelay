@@ -7,12 +7,33 @@ GREMLINS_VERSION := v0.9.2
 GREMLINS := $(BIN)/gremlins
 MUTATION_THRESHOLD := 100
 
-.PHONY: check vet tidy lint conventions test test-vendor mutation commits branch hooks build cross
+.PHONY: check vet tidy lint conventions test test-vendor mutation commits branch hooks build cross dist
 
 check: vet tidy lint conventions test test-vendor cross
 
 build:
 	go build ./...
+
+# Archive of the client programs for one platform, for example:
+# make dist DIST_OS=windows DIST_ARCH=amd64. The tray on macOS needs cgo.
+DIST_OS ?= $(shell go env GOOS)
+DIST_ARCH ?= $(shell go env GOARCH)
+DIST_CGO ?= $(if $(filter darwin,$(DIST_OS)),1,0)
+VERSION ?= $(shell git describe --tags --always --dirty)
+DIST_NAME := keerelay-$(VERSION)-$(DIST_OS)-$(DIST_ARCH)
+DIST_DIR := $(CURDIR)/dist/$(DIST_NAME)
+# keerelay-ui has the GTK windows, so it is only for Linux.
+DIST_PROGRAMS := ./cmd/keerelay $(if $(filter linux,$(DIST_OS)),./cmd/keerelay-ui)
+dist:
+	rm -rf $(DIST_DIR) && mkdir -p $(DIST_DIR)
+	CGO_ENABLED=$(DIST_CGO) GOOS=$(DIST_OS) GOARCH=$(DIST_ARCH) go build -trimpath \
+		-ldflags="-s -w" -o $(DIST_DIR)/ $(DIST_PROGRAMS)
+	cp LICENSE README.md $(DIST_DIR)/
+	cd dist && if [ "$(DIST_OS)" = windows ]; then \
+		zip -qr $(DIST_NAME).zip $(DIST_NAME); \
+	else \
+		tar -czf $(DIST_NAME).tar.gz $(DIST_NAME); \
+	fi
 
 # Check that all code and tests compile for each client platform.
 CLIENT_PLATFORMS := linux windows darwin

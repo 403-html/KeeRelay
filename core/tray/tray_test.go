@@ -199,15 +199,15 @@ URL
 
 The other version goes into the history.
 `
-	if got := tray.ConflictText(item, time.UTC); got != want {
+	if got := tray.ConflictView(item, time.UTC).Text(); got != want {
 		t.Errorf("text:\n%s\nwant:\n%s", got, want)
 	}
 	item.Local.SecretName = true
-	if got := tray.ConflictText(item, time.UTC); !strings.HasPrefix(got, "entry (hidden title)\n") {
+	if got := tray.ConflictView(item, time.UTC).Text(); !strings.HasPrefix(got, "entry (hidden title)\n") {
 		t.Errorf("text of a protected title:\n%s", got)
 	}
 	item.Local = merge.Version{}
-	if got := tray.ConflictText(item, time.UTC); !strings.HasPrefix(got, `entry "GitHub"`) || !strings.Contains(got, "This device:  deleted") ||
+	if got := tray.ConflictView(item, time.UTC).Text(); !strings.HasPrefix(got, `entry "GitHub"`) || !strings.Contains(got, "This device:  deleted") ||
 		!strings.Contains(got, "does not keep the other version") {
 		t.Errorf("text of a deletion:\n%s", got)
 	}
@@ -219,8 +219,8 @@ func TestRows(t *testing.T) {
 		{Number: 2, Created: now, Size: 1025, RestoredFrom: 1},
 	}
 	rows := tray.RevisionRows(revs, time.UTC)
-	if len(rows) != 2 || rows[0].Key.Number != 2 || rows[0].Text != "2   2026-12-20 12:00   another device   2 KB   restored from 1" ||
-		rows[1].Text != "1   2026-12-20 12:00   this device   1 KB" {
+	if len(rows) != 2 || rows[0].Key.Number != 2 || rows[0].Line != (tray.Line{Title: "Revision 2", Detail: "2026-12-20 12:00 · another device · 2 KB · restored from 1"}) ||
+		rows[1].Detail != "2026-12-20 12:00 · this device · 1 KB" {
 		t.Errorf("rows %+v", rows)
 	}
 }
@@ -230,7 +230,7 @@ func TestDiagnostics(t *testing.T) {
 		State: status.Error, Message: "line one\nServer: evil", Failing: now, Revision: 4,
 	}}
 	two := 2
-	text := view.DiagnosticsText(&status.Health{Live: true, Server: "https://one", Process: 12, Started: now}, &two, now)
+	text := tray.FactsText(view.Facts(&status.Health{Live: true, Server: "https://one", Process: 12, Started: now}, &two, now))
 	for _, line := range []string{
 		"Daemon:        Error", "Reason:        line one Server: evil", "Failing since: 12:00", "Last sync:     never",
 		"Server events: connected", "Password:      not in memory", "Server:        https://one", "Other devices: 2",
@@ -239,7 +239,7 @@ func TestDiagnostics(t *testing.T) {
 			t.Errorf("there is no line %q in:\n%s", line, text)
 		}
 	}
-	if got := (tray.View{Database: "/vault"}).DiagnosticsText(nil, nil, now); !strings.Contains(got, "Not running") {
+	if got := tray.FactsText((tray.View{Database: "/vault"}).Facts(nil, nil, now)); !strings.Contains(got, "Not running") {
 		t.Errorf("text %q", got)
 	}
 }

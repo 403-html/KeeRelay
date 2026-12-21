@@ -1,4 +1,5 @@
 bin/
+dist/
 *.kdbx
 !third_party/**/*.kdbx
 merge-report.json

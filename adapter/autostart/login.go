@@ -62,6 +62,8 @@ func exists(path string) bool {
 type Desktop struct {
 	// Service has the name, the program and the environment.
 	Service
+	// Args come after the program, for example "tray".
+	Args []string
 	// Registry is the list of programs on Windows.
 	Registry Registry
 }
@@ -85,7 +87,7 @@ func (desktop Desktop) Enabled() bool {
 func (desktop Desktop) Set(login bool) error {
 	if desktop.System == "windows" {
 		if login {
-			return desktop.Registry.Set(desktop.Name, `"`+desktop.Program+`" -daemon`)
+			return desktop.Registry.Set(desktop.Name, `"`+desktop.Program+`" `+strings.Join(append(desktop.Args, "-daemon"), " "))
 		}
 		return desktop.Registry.Delete(desktop.Name)
 	}
@@ -115,7 +117,7 @@ func (desktop Desktop) content() string {
   <key>Label</key>
   <string>` + escapeXML(desktop.label()) + `</string>
   <key>ProgramArguments</key>
-  <array><string>` + escapeXML(desktop.Program) + `</string></array>
+  <array>` + desktop.plistArgs() + `</array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>` + escapeXML(desktop.EnvName) + `</key>
@@ -131,9 +133,27 @@ func (desktop Desktop) content() string {
 Type=Application
 Name=KeeRelay
 Comment=Sync status of the KeePass database
-Exec=env ` + quoteExec(desktop.EnvName+"="+desktop.EnvValue) + " " + quoteExec(desktop.Program) + `
+Exec=env ` + quoteExec(desktop.EnvName+"="+desktop.EnvValue) + " " + desktop.execArgs() + `
 Terminal=false
 `
+}
+
+// plistArgs has the program and its arguments for a launch agent.
+func (desktop Desktop) plistArgs() string {
+	var out strings.Builder
+	for _, arg := range append([]string{desktop.Program}, desktop.Args...) {
+		out.WriteString("<string>" + escapeXML(arg) + "</string>")
+	}
+	return out.String()
+}
+
+// execArgs has the program and its arguments for a desktop entry.
+func (desktop Desktop) execArgs() string {
+	var quoted []string
+	for _, arg := range append([]string{desktop.Program}, desktop.Args...) {
+		quoted = append(quoted, quoteExec(arg))
+	}
+	return strings.Join(quoted, " ")
 }
 
 // quoteExec quotes an argument of a desktop entry. The file format and the

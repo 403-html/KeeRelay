@@ -17,9 +17,6 @@ import (
 	"github.com/403-html/keerelay/core/vault"
 )
 
-// name is the title of the dialogs.
-const name = "KeeRelay"
-
 // flow is what one menu item does. A flow with dialogs does not start
 // while the dialogs of another flow are open.
 type flow struct {
@@ -51,6 +48,10 @@ func (service *Service) Click(ctx context.Context, action tray.Action) {
 			return
 		}
 		defer service.dialog.Unlock()
+		// The error is also in the window of the task.
+		var end func()
+		ctx, end = service.config.Dialogs.Begin(ctx)
+		defer end()
 	}
 	service.report(ctx, action, flow.run(service, ctx))
 }
@@ -133,15 +134,18 @@ func (service *Service) diagnostics(ctx context.Context) error {
 	if count, err := service.config.Daemon.Others(ctx); err == nil {
 		others = &count
 	}
-	text := service.current().DiagnosticsText(known, others, service.config.Now())
-	return service.config.Dialogs.Show(ctx, name+" diagnostics", text)
+	facts := service.current().Facts(known, others, service.config.Now())
+	return service.config.Dialogs.Facts(ctx, "Diagnostics", facts)
 }
 
 // unlock asks for the password until it is right or the user stops.
 func (service *Service) unlock(ctx context.Context) error {
-	text := "Master password of the database.\nThe daemon keeps it in memory until you remove it there."
+	prompt := tray.Prompt{
+		Title: "Unlock", Button: "Unlock",
+		Text: "Type the master password of the database. The daemon keeps it in memory until you forget it.",
+	}
 	for {
-		password, err := service.config.Dialogs.Secret(ctx, name, text)
+		password, err := service.config.Dialogs.Secret(ctx, prompt)
 		if err != nil {
 			return err
 		}
@@ -149,7 +153,7 @@ func (service *Service) unlock(ctx context.Context) error {
 		if !errors.Is(err, replica.ErrCredentials) {
 			return err
 		}
-		text = "The password or the key file is wrong. Try again."
+		prompt.Problem = "The password or the key file is wrong. Try again."
 	}
 }
 
@@ -177,11 +181,9 @@ func (service *Service) review(ctx context.Context) error {
 		return err
 	}
 	for i, item := range items {
-		local, err := service.config.Dialogs.Ask(ctx, tray.Question{
-			Title: fmt.Sprintf("Conflict %d of %d", i+1, len(items)), Private: true,
-			Text:  tray.ConflictText(item, service.config.Now().Location()),
-			First: "Keep this device", Second: "Keep the server", Cancel: "Later",
-		})
+		conflict := tray.ConflictView(item, service.config.Now().Location())
+		conflict.Title = fmt.Sprintf("Conflict %d of %d", i+1, len(items))
+		local, err := service.config.Dialogs.Choose(ctx, conflict)
 		if err != nil {
 			return err
 		}
@@ -203,17 +205,17 @@ func (service *Service) history(ctx context.Context) error {
 	}
 	rows := tray.RevisionRows(revs, service.config.Now().Location())
 	if len(rows) == 0 {
-		return service.config.Dialogs.Show(ctx, name+" history", "There is no older revision on the server.\n")
+		return service.config.Dialogs.Show(ctx, "History", "There is no older revision on the server.")
 	}
 	index, err := service.config.Dialogs.Pick(ctx, tray.List{
-		Title: name + " history", Text: "Older revisions on the server", Rows: texts(rows), Button: "Restore…",
+		Title: "History", Text: "Select an older revision on the server to restore it.", Rows: lines(rows), Button: "Restore…",
 	})
 	if err != nil {
 		return err
 	}
 	selected := rows[index].Key
 	if _, err := service.config.Dialogs.Ask(ctx, tray.Question{
-		Title: name, First: "Restore", Cancel: "Cancel",
+		Title: "Restore", First: "Restore", Cancel: "Cancel",
 		Text: fmt.Sprintf("Restore revision %d?\n\nKeeRelay first syncs your changes. Then it makes a new revision "+
 			"with the old data. No revision is deleted.\n\nYour other devices ask before they use the old data.", selected.Number),
 	}); err != nil {
@@ -241,7 +243,7 @@ func (service *Service) accept(ctx context.Context) error {
 		return vault.ErrNotFound
 	}
 	if _, err := service.config.Dialogs.Ask(ctx, tray.Question{
-		Title: name, First: "Accept", Cancel: "Cancel",
+		Title: "Restored revision", First: "Accept", Cancel: "Cancel",
 		Text: fmt.Sprintf("Revision %d on the server has old data.\n\nAccept it only if you restored an old revision "+
 			"on another device. If you did not, somebody possibly changed the server.", latest.Number),
 	}); err != nil {
@@ -250,10 +252,10 @@ func (service *Service) accept(ctx context.Context) error {
 	return service.restore(ctx, latest)
 }
 
-func texts[key any](rows []tray.Row[key]) []string {
-	var list []string
+func lines[key any](rows []tray.Row[key]) []tray.Line {
+	var list []tray.Line
 	for _, row := range rows {
-		list = append(list, row.Text)
+		list = append(list, row.Line)
 	}
 	return list
 }
@@ -273,7 +275,9 @@ func (service *Service) connectTo(ctx context.Context, server, database string) 
 	}
 	server, hint := cmp.Or(health.Server, server), ""
 	for {
-		form, err := service.config.Dialogs.Connect(ctx, name+" server", connectText(server, hint))
+		form, err := service.config.Dialogs.Connect(ctx, tray.Prompt{
+			Title: "Server", Text: connectText(server), Problem: hint, Button: "Connect",
+		})
 		if err != nil {
 			return err
 		}
@@ -297,16 +301,12 @@ func (service *Service) connectTo(ctx context.Context, server, database string) 
 	}
 }
 
-func connectText(server, hint string) string {
-	text := "Server address, for example https://keerelay.example:8443"
+func connectText(server string) string {
+	text := "Type the server address, for example https://keerelay.example:8443."
 	if server != "" {
-		text = "Current server: " + server + "\nAn empty address keeps this server."
+		text = "Current server: " + server + ". An empty address keeps this server."
 	}
-	text += "\n\nTo get a code, run \"keerelay-server code\" on the server."
-	if hint != "" {
-		return hint + "\n\n" + text
-	}
-	return text
+	return text + " To get a code, run \"keerelay-server code\" on the server."
 }
 
 // link connects the device. It sends the code only if it is necessary.
@@ -336,7 +336,7 @@ func (service *Service) link(ctx context.Context, server, database, code string)
 
 func (service *Service) selectDatabase(ctx context.Context) (string, error) {
 	exists, err := service.config.Dialogs.Ask(ctx, tray.Question{
-		Title: name, Text: "Is there a copy of the database on this device?",
+		Title: "Database", Text: "Is there a copy of the database on this device?",
 		First: "Select the file", Second: "Download it", Cancel: "Cancel",
 	})
 	if err != nil {

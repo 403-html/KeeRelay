@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -427,5 +428,28 @@ func TestSecretsFromAPipe(t *testing.T) {
 	}
 	if _, err := prompt.secret(context.Background(), "x"); err == nil {
 		t.Fatal("an empty pipe gave a secret")
+	}
+}
+
+// TestOpenedFromDesktop starts the tray only without a command, a copy
+// and a terminal.
+func TestOpenedFromDesktop(t *testing.T) {
+	yes, never := func() bool { return true }, func() bool { return false }
+	for _, test := range []struct {
+		desktop  func() bool
+		copyName string
+		args     []string
+		want     []string
+	}{
+		{desktop: yes, want: []string{trayCommand, "-daemon"}},
+		{desktop: never},
+		{},
+		{desktop: yes, copyName: "usb"},
+		{desktop: yes, args: []string{"status"}, want: []string{"status"}},
+	} {
+		program := &program{fromDesktop: test.desktop, copyName: test.copyName}
+		if got := program.defaults(test.args); !slices.Equal(got, test.want) {
+			t.Errorf("%+v: %q", test, got)
+		}
 	}
 }
