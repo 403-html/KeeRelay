@@ -1,18 +1,17 @@
 # The system tray client
 
-`keerelay-tray` shows the status of the [daemon](daemon.md) in the system
+`keerelay tray` shows the status of the [daemon](daemon.md) in the system
 tray. It also has a menu for the usual tasks. It never syncs. It sends each
 command to the daemon through the [local connection](daemon.md#local-connection).
 
 ## Start the tray client
 
-1. Build the programs into one directory:
-
-   ```sh
-   go build -o bin/ ./cmd/keerelay ./cmd/keerelay-tray
-   ```
-
-2. Start `keerelay-tray`.
+1. Unpack the archive of the
+   [edge prerelease](https://github.com/403-html/keerelay/releases/tag/edge),
+   or run `make dist`. Keep `keerelay` and `keerelay-ui` in one directory.
+2. Open `keerelay`, for example with a double click in your file manager.
+   Without a command and without a terminal, it runs `keerelay tray
+   -daemon`. In a terminal, run `keerelay tray`.
 3. If the menu shows **Start the daemon**, click it.
 4. If the menu shows **Set up this device…**, click it. The dialogs ask for
    the server address, a code and the database. To get a code, see
@@ -22,12 +21,25 @@ command to the daemon through the [local connection](daemon.md#local-connection)
 
 | System | Requirements |
 | --- | --- |
-| Linux | A tray with support for StatusNotifierItem, and the program `zenity`. GNOME needs the AppIndicator extension. Ubuntu has it. |
-| macOS | Build with `CGO_ENABLED=1` on a Mac. |
-| Windows | Build with `-ldflags -H=windowsgui`, so that there is no console window. |
+| Linux | A tray with support for StatusNotifierItem. GNOME needs the AppIndicator extension. Ubuntu has it. For the windows, GTK 4.10 and libadwaita 1.4 or newer, or the program `zenity`. |
+| macOS | The archive has the tray. To build it yourself, run `make dist` on a Mac, because the tray needs cgo. |
+| Windows | When `keerelay tray` starts at login, its console window closes at once. |
 
 **Caution:** The automatic tests run on Linux only. For macOS and Windows,
 `make check` only checks that the code compiles.
+
+## Dialog windows
+
+On Linux, `keerelay-ui` shows the dialogs of one task in one window. For
+example, the setup shows the server, the database and the certificate as
+pages of the same window. An error of a task also shows in its window.
+
+- `keerelay tray` uses the `keerelay-ui` program next to `keerelay`, or the one
+  in the `PATH`.
+- `keerelay-ui` needs GTK 4.10 and libadwaita 1.4 or newer. It loads them
+  when it starts, and it does not need cgo.
+- Without `keerelay-ui`, or if it does not start, the tray client uses
+  `zenity`. macOS and Windows always use the dialogs of the system.
 
 If you set `KEERELAY_CONFIG_DIR`, the tray client shows the daemon of that
 directory. So each linked vault can have its own icon.
@@ -93,8 +105,9 @@ change, run `keerelay sync` in a terminal.
 
 ## Conflicts
 
-The dialog shows both versions of one conflict. It hides each value that
-can be a secret. Click **Keep this device** or **Keep the server**.
+The dialog shows both versions of one conflict and a table of the fields
+that differ. It hides each value that can be a secret. Click **Keep this
+device** or **Keep the server**. The Enter key selects **Later**.
 
 - Each choice counts at once. Click **Later** to stop and continue at
   another time.
@@ -104,7 +117,8 @@ can be a secret. Click **Keep this device** or **Keep the server**.
 ## Restore a revision
 
 1. Click **History…**.
-2. Select a revision and click **Restore…**.
+2. Select a revision. In the window of `keerelay-ui`, click its row. With
+   `zenity`, select it and click **Restore…**.
 3. Confirm the question.
 
 The daemon first syncs your local changes. Then the server makes a new
@@ -143,3 +157,6 @@ sync. A notification has no name and no path.
   text of a conflict, an error or the diagnostics goes to `zenity` through
   a pipe. The arguments can
   have the server address, the device names and the list of revisions.
+- `keerelay-ui` gets all dialogs through a pipe and has no arguments. It
+  sends the answers back through a pipe. It also turns off core dumps.
+- `keerelay-ui` shows each text as plain text, never as markup.

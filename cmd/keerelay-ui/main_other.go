@@ -3,8 +3,8 @@
 
 //go:build !linux
 
-// Command keerelay-ui shows the dialogs of keerelay-tray in GTK windows.
-// It works only on Linux. On other systems, keerelay-tray uses the
+// Command keerelay-ui shows the dialogs of "keerelay tray" in GTK windows.
+// It works only on Linux. On other systems, "keerelay tray" uses the
 // dialogs of the system.
 package main
 

@@ -1,0 +1,71 @@
+name: build
+
+# Each branch gets archives to test. main also updates the "edge"
+# prerelease with them.
+on:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+jobs:
+  dist:
+    strategy:
+      matrix:
+        include:
+          - { os: linux, arch: amd64, runner: ubuntu-latest }
+          - { os: linux, arch: arm64, runner: ubuntu-latest }
+          - { os: windows, arch: amd64, runner: ubuntu-latest }
+          # The tray on macOS needs cgo, so it builds on a Mac.
+          - { os: darwin, arch: arm64, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: make dist
+        env:
+          VERSION: ${{ github.ref_name == 'main' && 'edge' || github.sha }}
+        run: make dist DIST_OS=${{ matrix.os }} DIST_ARCH=${{ matrix.arch }} VERSION="${VERSION:0:12}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: keerelay-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: ${{ github.ref_name == 'main' && 30 || 7 }}
+
+  edge:
+    if: github.ref_name == 'main'
+    needs: dist
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Two pushes to main must not change the prerelease at the same time.
+    concurrency: edge
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: update the edge prerelease
+        run: |
+          notes="Build of main at ${GITHUB_SHA}. It is not a release. It changes with each push to main."
+          if gh release view edge >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GH_REPO}/git/refs/tags/edge" -f sha="${GITHUB_SHA}" -F force=true >/dev/null
+            for asset in $(gh release view edge --json assets --jq '.assets[].name'); do
+              gh release delete-asset edge "$asset" -y
+            done
+            gh release edit edge --prerelease --notes "$notes"
+          else
+            gh release create edge --prerelease --target "${GITHUB_SHA}" --title "edge" --notes "$notes"
+          fi
+          gh release upload edge dist/* --clobber

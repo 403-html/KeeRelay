@@ -3,9 +3,9 @@
 
 //go:build linux
 
-// Command keerelay-ui shows the dialogs of keerelay-tray in GTK windows.
-// keerelay-tray starts it for each task and sends the dialogs through a
-// pipe. Without it, or without GTK 4, keerelay-tray uses zenity.
+// Command keerelay-ui shows the dialogs of "keerelay tray" in GTK windows.
+// "keerelay tray" starts it for each task and sends the dialogs through a
+// pipe. Without it, or without GTK 4, "keerelay tray" uses zenity.
 package main
 
 import (

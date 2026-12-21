@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Tymoteusz Stępień <t.stepien@fireside.sh>
 
-// Command keerelay-tray shows the status of the KeeRelay daemon in the
-// system tray. It sends all commands to the daemon and never syncs.
 package main
 
 import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
-	"syscall"
 	"time"
 
 	"github.com/403-html/keerelay/adapter/autostart"
@@ -34,31 +29,28 @@ import (
 )
 
 const (
-	// lockDir has the lock, so that there is only one icon.
-	lockDir = "tray"
+	// trayCommand starts the tray client, and traySuffix names its
+	// start at login.
+	trayCommand = "tray"
+	traySuffix  = "-tray"
+	// trayLock has the lock, so that there is only one icon.
+	trayLock = "tray"
 	// retryTime is the time between two looks for the daemon.
 	retryTime = 2 * time.Second
-	suffix    = "-tray"
 )
 
-func main() {
-	startDaemon := flag.Bool("daemon", false, "also start the daemon if it does not run")
-	flag.Parse()
-	if err := run(*startDaemon); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "keerelay-tray: %v\n", err)
-		os.Exit(1)
-	}
-}
-
-func run(startDaemon bool) error {
-	dir, err := devicestore.Find(os.Getenv)
-	if err != nil {
+// tray shows the status of the daemon in the system tray. It sends all
+// commands to the daemon and never syncs.
+func (program *program) tray(ctx context.Context, flags *flag.FlagSet, args []string) error {
+	startDaemon := flags.Bool("daemon", false, "also start the daemon if it does not run")
+	if _, err := parse(flags, args, 0); err != nil {
 		return err
 	}
-	if err := (devicestore.Store{Dir: dir}).MakeDir(); err != nil {
-		return err
+	if program.copyName != "" {
+		return errors.New("the tray shows all copies, so start it without -copy")
 	}
-	lock, err := filelock.Lock(filepath.Join(dir, lockDir))
+	dir := program.home.Dir
+	lock, err := filelock.Lock(filepath.Join(dir, trayLock))
 	if errors.Is(err, filelock.ErrLocked) {
 		return errors.New("the icon is already in the tray")
 	}
@@ -70,13 +62,12 @@ func run(startDaemon bool) error {
 	if err := coredump.Disable(); err != nil {
 		return err
 	}
-	programs, err := newDesktop(dir)
+	programs, err := newDesktop(dir, program.getenv(envDir) != "")
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return show(ctx, dir, programs, startDaemon)
+	detachConsole()
+	return show(ctx, dir, programs, *startDaemon)
 }
 
 // show runs the tray in the main goroutine until the context or the user
@@ -122,22 +113,22 @@ func logProblem(task string, err error) {
 	slog.Warn("failed", slog.String("task", task), slog.String("error", err.Error()))
 }
 
-// newDesktop finds the programs for the autostart.
-func newDesktop(dir string) (desktop.Desktop, error) {
+// newDesktop finds the programs for the autostart. The tray is the
+// command "keerelay tray".
+func newDesktop(dir string, custom bool) (desktop.Desktop, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return desktop.Desktop{}, err
 	}
-	custom := os.Getenv(devicestore.EnvDir) != ""
-	service, err := autostart.New(dir, custom, nearProgram(executable, "keerelay"))
+	service, err := autostart.New(dir, custom, executable)
 	if err != nil {
 		return desktop.Desktop{}, err
 	}
 	icon, err := autostart.New(dir, custom, executable)
-	icon.Name += suffix
-	return desktop.Desktop{
-		Service: service, Tray: autostart.Desktop{Service: icon, Registry: autostart.UserRegistry{}},
-	}, err
+	icon.Name += traySuffix
+	return desktop.Desktop{Service: service, Tray: autostart.Desktop{
+		Service: icon, Args: []string{trayCommand}, Registry: autostart.UserRegistry{},
+	}}, err
 }
 
 // newDialogs uses the GTK windows of keerelay-ui on Linux. Without it, or
