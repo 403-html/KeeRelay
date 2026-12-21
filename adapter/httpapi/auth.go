@@ -31,22 +31,6 @@ func (api *API) device(next deviceHandler) http.HandlerFunc {
 	}
 }
 
-// admin lets only a request with the admin token through.
-func (api *API) admin(next http.HandlerFunc) http.HandlerFunc {
-	return func(writer http.ResponseWriter, request *http.Request) {
-		info := infoOf(request)
-		if api.refuse(writer, request) {
-			return
-		}
-		if err := api.config.Vault.Admin(bearer(request)); err != nil {
-			api.failLogin(writer, request, err)
-			return
-		}
-		info.device = "admin"
-		next(writer, request)
-	}
-}
-
 // refuse answers 429 to a client with too many failed logins.
 func (api *API) refuse(writer http.ResponseWriter, request *http.Request) bool {
 	if !api.limiter.blocked(clientOf(request, api.config.BehindProxy)) {

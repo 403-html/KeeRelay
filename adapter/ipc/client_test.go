@@ -57,12 +57,9 @@ func TestRequests(t *testing.T) {
 			func() error { return client.Resolve(ctx, "aa", merge.ChoiceLocal) }},
 		{Request{Command: Revisions}, func() error { _, err := client.Revisions(ctx); return err }},
 		{Request{Command: Restore, Revision: 5, SHA256: "aa"}, func() error { return client.Restore(ctx, 5, "aa") }},
-		{Request{Command: Devices, Server: "one", Token: "admin"},
-			func() error { _, err := client.Devices(ctx, "one", "admin"); return err }},
-		{Request{Command: Revoke, Server: "one", Token: "admin", DeviceID: "aa"},
-			func() error { return client.Revoke(ctx, "one", "admin", "aa") }},
-		{Request{Command: Connect, Server: "one", Database: "two", Token: "three"},
-			func() error { return client.Connect(ctx, "one", "two", "three") }},
+		{Request{Command: Others}, func() error { _, err := client.Others(ctx); return err }},
+		{Request{Command: Connect, Server: "one", Database: "two", Code: "three", CAFile: "four"},
+			func() error { return client.Connect(ctx, "one", "two", "three", "four") }},
 	} {
 		test.want.Version = Version
 		if err := test.call(); err != nil || !reflect.DeepEqual(*got, test.want) {
@@ -72,11 +69,12 @@ func TestRequests(t *testing.T) {
 }
 
 func TestResponses(t *testing.T) {
+	two := 2
 	want := Response{
 		Version: Version, Report: status.Report{Revision: 7}, Number: 3, Health: &status.Health{Process: 9},
 		// This is longer than a request can be.
 		Conflicts: []merge.Comparison{{Local: merge.Version{Name: strings.Repeat("x", maxMessage)}}},
-		Revisions: []vault.Revision{{Number: 7, Mine: true}}, Devices: []vault.Device{{DeviceID: "aa"}},
+		Revisions: []vault.Revision{{Number: 7, Mine: true}}, Others: &two,
 	}
 	client, _ := record(t, want)
 	got, err := client.send(context.Background(), Request{Command: Wait})

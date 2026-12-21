@@ -26,6 +26,9 @@ const (
 	Offline State = "offline"
 	// Pending means that a sync starts soon.
 	Pending State = "pending"
+	// Away means that the database file is not there, for example on a
+	// removed drive. The daemon syncs when the file is back.
+	Away State = "away"
 	// Waiting means that another program uses the database.
 	Waiting State = "waiting"
 	// Locked means that a merge needs the master password.
@@ -89,6 +92,7 @@ var causes = []struct {
 	{replica.ErrLocked, Locked},
 	{replica.ErrCredentials, Locked},
 	{replica.ErrUnavailable, Offline},
+	{replica.ErrMissing, Away},
 	{replica.ErrBusy, Waiting},
 	{replica.ErrLocalChanged, Waiting},
 	{replica.ErrSyncing, Pending},

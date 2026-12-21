@@ -29,7 +29,7 @@ func TestAfter(t *testing.T) {
 		{replica.ErrLocalChanged, 0, status.Waiting},
 		{replica.ErrSyncing, 0, status.Pending},
 		{vault.ErrStale, 0, status.Pending},
-		{replica.ErrMissing, 0, status.Error},
+		{replica.ErrMissing, 0, status.Away},
 		{replica.ErrCorrupt, 1, status.Error},
 		{vault.ErrUnauthorized, 0, status.Error},
 		{errors.New("other"), 0, status.Error},

@@ -110,3 +110,13 @@ func TestHubKeepsOnlyTheNewestRevision(t *testing.T) {
 		t.Fatal("subscribe() after Close() was not refused")
 	}
 }
+
+func TestNetwork(t *testing.T) {
+	for client, want := range map[string]string{
+		"10.0.0.1": "10.0.0.1", "2001:db8:1:2:3:4:5:6": "2001:db8:1:2::", "::ffff:10.0.0.1": "::ffff:10.0.0.1", "bad": "bad",
+	} {
+		if got := network(client); got != want {
+			t.Errorf("network(%q) = %q, want %q", client, got, want)
+		}
+	}
+}

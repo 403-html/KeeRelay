@@ -51,6 +51,12 @@ const (
 	othersWrite = 0o022
 )
 
+// copiesDir has one directory for each other copy on this computer.
+const copiesDir = "copies"
+
+// ErrRegistered means that a copy still has a registration.
+var ErrRegistered = errors.New("the copy is still registered, run \"keerelay -copy <name> reset\" first")
+
 // Store implements the client.States, client.Devices and daemon.Records ports.
 type Store struct {
 	Dir string
@@ -249,4 +255,38 @@ func (store Store) write(name string, value any) error {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(value)
 	})
+}
+
+// Copy returns the store of another copy. The name must be valid, see
+// replica.ValidCopy.
+func (store Store) Copy(name string) Store {
+	return Store{Dir: filepath.Join(store.Dir, copiesDir, name)}
+}
+
+// Copies returns the names of the other copies, in order.
+func (store Store) Copies() ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(store.Dir, copiesDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() && replica.ValidCopy(entry.Name()) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, err
+}
+
+// RemoveCopy deletes the directory of a copy without a registration. The
+// database of the copy stays.
+func (store Store) RemoveCopy(name string) error {
+	if !replica.ValidCopy(name) {
+		return fmt.Errorf("%q is not a name of a copy", name)
+	}
+	copied := store.Copy(name)
+	if _, err := copied.LoadDevice(); !errors.Is(err, replica.ErrNotConfigured) {
+		return errors.Join(ErrRegistered, err)
+	}
+	return os.RemoveAll(copied.Dir)
 }

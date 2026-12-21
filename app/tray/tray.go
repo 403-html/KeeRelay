@@ -36,12 +36,14 @@ type Daemon interface {
 	Revisions(ctx context.Context) ([]vault.Revision, error)
 	// Restore fails if the revision does not have the digest.
 	Restore(ctx context.Context, number uint64, digest string) error
-	// Devices and Revoke return replica.ErrOtherServer, and do not send the
-	// token, if the settings have another server.
-	Devices(ctx context.Context, server, adminToken string) ([]vault.Device, error)
-	Revoke(ctx context.Context, server, adminToken, deviceID string) error
-	// Connect returns replica.ErrNoToken if it needs a token.
-	Connect(ctx context.Context, server, database, token string) error
+	// Others returns the number of other active devices on the server.
+	Others(ctx context.Context) (int, error)
+	// Connect returns replica.ErrNoToken if it needs a code. caFile is a
+	// certificate that the system does not trust, or empty.
+	Connect(ctx context.Context, server, database, code, caFile string) error
+	// Leave revokes the copy on the server and forgets it. The warning
+	// tells if the server did not revoke it.
+	Leave(ctx context.Context) (string, error)
 }
 
 // Screen is the port for the icon and the menu.
@@ -98,17 +100,15 @@ type Service struct {
 	config  Config
 	notices status.Notices
 	// dialog lets the user do only one thing with dialogs at a time.
-	dialog sync.Mutex
+	dialog *sync.Mutex
 
 	// The lock protects the fields below.
 	lock sync.Mutex
 	view tray.View
-	// admin has the last valid admin token and its server, in memory only.
-	admin tray.Connection
 }
 
 // New returns a tray client.
-func New(config Config) *Service { return &Service{config: config} }
+func New(config Config) *Service { return &Service{config: config, dialog: &sync.Mutex{}} }
 
 // Run shows the status until the context ends.
 func (service *Service) Run(ctx context.Context) {

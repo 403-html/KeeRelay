@@ -18,6 +18,7 @@ import (
 	"github.com/403-html/keerelay/adapter/kdbxfile"
 	"github.com/403-html/keerelay/app/client"
 	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/vault"
 )
 
 // init sets up what is missing: the settings, the registration of the
@@ -54,8 +55,7 @@ func (program *program) initConfig(flags *flag.FlagSet, args []string) (string, 
 		return "", err
 	}
 	old := config
-	host, _ := os.Hostname()
-	name := flags.String("name", host, "name of this device on the server")
+	name := flags.String("name", program.deviceName(), "name of this device on the server")
 	flags.StringVar(&config.Server, "server", config.Server, "server address, for example https://keerelay.example:8443")
 	caFile := flags.String("ca-file", "", "PEM file with the CA of a private server certificate")
 	keyFile := flags.String("key-file", "", "key file of the database")
@@ -84,6 +84,16 @@ func (program *program) initConfig(flags *flag.FlagSet, args []string) (string, 
 	return *name, program.store.SaveConfig(config)
 }
 
+// deviceName is the name of the computer. A copy adds its name, for
+// example "laptop-usb".
+func (program *program) deviceName() string {
+	host, _ := os.Hostname()
+	if program.copyName == "" {
+		return host
+	}
+	return strings.TrimPrefix(host+"-"+program.copyName, "-")
+}
+
 // config returns the checked settings with absolute paths.
 func (program *program) config() (replica.Config, error) {
 	config, err := program.store.LoadConfig()
@@ -93,11 +103,20 @@ func (program *program) config() (replica.Config, error) {
 	return program.checked(config)
 }
 
+// notConfigured is a replica.ErrNotConfigured with the path of the
+// settings, so that the tray client can offer the setup.
+type notConfigured struct{ path string }
+
+func (err notConfigured) Error() string {
+	return err.path + ` needs server and database. Run "keerelay init -server <address> <file>"`
+}
+
+func (notConfigured) Unwrap() error { return replica.ErrNotConfigured }
+
 // checked returns settings with a checked address and absolute paths.
 func (program *program) checked(config replica.Config) (replica.Config, error) {
 	if config.Server == "" || config.Database == "" {
-		return config, fmt.Errorf("%s needs server and database. Run \"keerelay init -server <address> <file>\"",
-			program.store.ConfigPath())
+		return config, notConfigured{path: program.store.ConfigPath()}
 	}
 	var err error
 	if config.Server, err = httpclient.Address(config.Server); err != nil {
@@ -108,7 +127,7 @@ func (program *program) checked(config replica.Config) (replica.Config, error) {
 			return config, err
 		}
 	}
-	return config, nil
+	return config, program.checkShared(config.Database)
 }
 
 // expand replaces a leading "~" with the home directory. A relative path
@@ -124,7 +143,7 @@ func (program *program) expand(path string) (string, error) {
 	return filepath.Join(program.store.Dir, path), nil
 }
 
-// enroll asks for a token only if the server does not accept the stored
+// enroll asks for a code only if the server does not accept the stored
 // token.
 func (program *program) enroll(ctx context.Context, config replica.Config, name string) error {
 	server, err := program.connect(config, "")
@@ -137,11 +156,14 @@ func (program *program) enroll(ctx context.Context, config replica.Config, name 
 	if err != nil || ready {
 		return err
 	}
-	token, err := program.token(ctx, config.Server)
+	code, err := program.code(ctx, config.Server)
 	if err != nil {
 		return err
 	}
-	enrolled, err := account.Enroll(ctx, config.Server, name, token)
+	enrolled, err := account.Enroll(ctx, config.Server, name, code)
+	if errors.Is(err, vault.ErrUnauthorized) {
+		return fmt.Errorf("the server does not accept this code. A code works one time, for 20 minutes: %w", err)
+	}
 	if err != nil {
 		return err
 	}
@@ -152,27 +174,16 @@ func (program *program) enroll(ctx context.Context, config replica.Config, name 
 	return nil
 }
 
-// token returns the token for a new registration. The variable counts
-// for the first server only, because a changed config could name a
-// server that must not get it.
-func (program *program) token(ctx context.Context, server string) (string, error) {
-	device, err := program.store.LoadDevice()
-	if err != nil && !errors.Is(err, replica.ErrNotConfigured) {
+// code asks for a code from "keerelay-server code".
+func (program *program) code(ctx context.Context, server string) (string, error) {
+	code, err := program.secret(ctx, "Code for "+server+" (run \"keerelay-server code\" on the server)")
+	if err != nil {
 		return "", err
 	}
-	token, text := program.getenv(envAdminToken), "Admin token or device token for "+server
-	if token != "" && err == nil && device.Server != server {
-		token, text = "", "The server address changed, so "+envAdminToken+" is not used. "+text
+	if code = strings.TrimSpace(code); code == "" {
+		return "", errors.New("the code is empty")
 	}
-	if token == "" {
-		if token, err = program.secret(ctx, text); err != nil {
-			return "", err
-		}
-	}
-	if token = strings.TrimSpace(token); token == "" {
-		return "", errors.New("the token is empty")
-	}
-	return token, nil
+	return code, nil
 }
 
 func (program *program) account() client.Account {
@@ -231,20 +242,53 @@ func (program *program) offline(ctx context.Context, config replica.Config) clie
 	}
 }
 
-func (program *program) reset(_ context.Context, flags *flag.FlagSet, args []string) error {
+func (program *program) reset(ctx context.Context, flags *flag.FlagSet, args []string) error {
 	if _, err := parse(flags, args, 0); err != nil {
 		return err
 	}
-	if err := program.store.Delete(); err != nil {
-		return err
-	}
-	device, err := program.account().Forget()
+	device, leaveErr, err := program.unregister(ctx)
 	if err != nil && !errors.Is(err, replica.ErrNotConfigured) {
 		return err
 	}
 	program.printf("This device is disconnected. The database, the backups and config.yaml stay.\n")
-	if err == nil {
-		program.printf("Ask the admin to revoke device %q (%s).\n", device.Name, device.DeviceID)
+	switch {
+	case err != nil:
+	case leaveErr == nil:
+		program.printf("The server revoked device %q (%s).\n", device.Name, device.DeviceID)
+	default:
+		program.warnf("the server did not revoke the device: %v", leaveErr)
+		program.printf("On the server, run \"keerelay-server revoke %s\" for device %q.\n", device.DeviceID, device.Name)
 	}
 	return nil
+}
+
+// unregister revokes the device on the server and forgets it here. A
+// failed revoke is leaveErr, because the device is still forgotten.
+func (program *program) unregister(ctx context.Context) (replica.Device, error, error) {
+	leaveErr := program.leave(ctx)
+	if err := program.store.Delete(); err != nil {
+		return replica.Device{}, leaveErr, err
+	}
+	device, err := program.account().Forget()
+	return device, leaveErr, err
+}
+
+// leave revokes this device on the server. A reset also works offline,
+// so the caller only reports an error.
+func (program *program) leave(ctx context.Context) error {
+	config, err := program.config()
+	if err != nil {
+		return err
+	}
+	token, err := program.account().Token(config.Server)
+	if err != nil {
+		return err
+	}
+	server, err := program.connect(config, token)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, leaveTimeout)
+	defer cancel()
+	return server.Leave(ctx, token)
 }

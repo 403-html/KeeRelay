@@ -51,18 +51,19 @@ type registrar struct {
 	selfErr error
 }
 
-func (registrar registrar) Register(_ context.Context, admin, name string) (vault.Device, string, error) {
-	if err := registrar.server.Admin(admin); err != nil {
-		return vault.Device{}, "", err
-	}
-	return registrar.server.Register(name)
+func (registrar registrar) Register(_ context.Context, code, name string) (vault.Device, string, error) {
+	return registrar.server.Pair(code, name, "test")
 }
 
-func (registrar registrar) Revoke(ctx context.Context, _, deviceID string) error {
+func (registrar registrar) Leave(ctx context.Context, token string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return registrar.server.Revoke(deviceID)
+	device, err := registrar.server.Authenticate(token)
+	if err != nil {
+		return err
+	}
+	return registrar.server.Revoke(device.DeviceID)
 }
 
 func (registrar registrar) Self(_ context.Context, token string) (vault.Device, error) {
@@ -91,22 +92,23 @@ func wantReady(t *testing.T, account client.Account, server string, want bool) {
 	}
 }
 
-// TestEnroll registers with the admin token and then changes to the
-// token of another device.
+// TestEnroll registers with a code, and again with a new code.
 func TestEnroll(t *testing.T) {
 	account, store, server := newAccount(t)
 	ctx := context.Background()
 	wantReady(t, account, address, false)
-	_, err := account.Enroll(ctx, address, "laptop", "wrong")
+	_, err := account.Enroll(ctx, address, "laptop", "999-999")
 	wantErr(t, err, vault.ErrUnauthorized)
+	_, err = account.Enroll(ctx, address, "laptop", "device-token")
+	wantErr(t, err, vault.ErrNotACode)
 	store.setErr = errBroken
-	_, err = account.Enroll(ctx, address, "laptop", "admin")
+	_, err = account.Enroll(ctx, address, "laptop", newCode(t, server))
 	wantErr(t, err, errBroken)
 	if devices := server.Devices(); len(devices) != 1 || devices[0].Active() {
 		t.Fatalf("devices %+v, want one revoked device", devices)
 	}
 	store.setErr = nil
-	enrolled, err := account.Enroll(ctx, address, "laptop", "admin")
+	enrolled, err := account.Enroll(ctx, address, "laptop", newCode(t, server))
 	must(t, err)
 	device := enrolled.Device
 	saved, err := account.Devices.LoadDevice()
@@ -121,24 +123,18 @@ func TestEnroll(t *testing.T) {
 	must(t, server.Revoke(device.DeviceID))
 	wantReady(t, account, address, false)
 
-	second, token, err := server.Register("second")
+	enrolled, err = account.Enroll(ctx, address, "second", newCode(t, server))
 	must(t, err)
-	for range 2 {
-		_, err = account.Enroll(ctx, address, "ignored", token)
-		must(t, err)
-		if len(store.items) != 1 || store.items[address+second.DeviceID] != token {
-			t.Fatal("the store does not have exactly the new token")
-		}
+	if _, ok := store.items[address+enrolled.Device.DeviceID]; len(store.items) != 1 || !ok {
+		t.Fatal("the store does not have exactly the new token")
 	}
-	if len(server.Devices()) != 3 {
-		t.Fatal("a device token registered a new device")
-	}
+	wantReady(t, account, address, true)
 }
 
 func TestAccountErrors(t *testing.T) {
-	account, store, _ := newAccount(t)
+	account, store, server := newAccount(t)
 	ctx := context.Background()
-	_, err := account.Enroll(ctx, address, "laptop", "admin")
+	_, err := account.Enroll(ctx, address, "laptop", newCode(t, server))
 	must(t, err)
 	store.getErr = errBroken
 	_, err = account.Ready(ctx, address)
@@ -147,15 +143,15 @@ func TestAccountErrors(t *testing.T) {
 	account.Server = registrar{selfErr: errBroken}
 	_, err = account.Ready(ctx, address)
 	wantErr(t, err, errBroken)
-	_, err = account.Enroll(ctx, address, "laptop", "admin")
-	wantErr(t, err, errBroken)
+	_, err = account.Enroll(ctx, address, "laptop", "device-token")
+	wantErr(t, err, vault.ErrNotACode)
 }
 
 func TestForget(t *testing.T) {
-	account, store, _ := newAccount(t)
+	account, store, server := newAccount(t)
 	_, err := account.Forget()
 	wantErr(t, err, replica.ErrNotConfigured)
-	_, err = account.Enroll(context.Background(), address, "laptop", "admin")
+	_, err = account.Enroll(context.Background(), address, "laptop", newCode(t, server))
 	must(t, err)
 	store.dropErr = errBroken
 	_, err = account.Forget()
@@ -172,11 +168,11 @@ func TestForget(t *testing.T) {
 func TestEnrollCleanup(t *testing.T) {
 	account, store, server := newAccount(t)
 	ctx := context.Background()
-	first, err := account.Enroll(ctx, address, "one", "admin")
+	first, err := account.Enroll(ctx, address, "one", newCode(t, server))
 	must(t, err)
 	wantErr(t, first.CleanupError, nil)
 	store.dropErr = errBroken
-	second, err := account.Enroll(ctx, address, "two", "admin")
+	second, err := account.Enroll(ctx, address, "two", newCode(t, server))
 	must(t, err)
 	wantErr(t, second.CleanupError, errBroken)
 	for _, registered := range server.Devices() {
@@ -187,24 +183,23 @@ func TestEnrollCleanup(t *testing.T) {
 	wantReady(t, account, address, true)
 }
 
-// TestEnrollOtherServer uses two servers with the same device ID.
+// TestEnrollOtherServer keeps the old token if the store cannot delete it.
 func TestEnrollOtherServer(t *testing.T) {
 	account, store, server := newAccount(t)
 	ctx := context.Background()
-	_, token, err := server.Register("one")
-	must(t, err)
-	_, err = account.Enroll(ctx, address, "", token)
+	_, err := account.Enroll(ctx, address, "one", newCode(t, server))
 	must(t, err)
 	store.dropErr = errBroken
-	_, err = account.Enroll(ctx, "https://two", "", token)
+	second, err := account.Enroll(ctx, "https://two", "two", newCode(t, server))
 	must(t, err)
+	wantErr(t, second.CleanupError, errBroken)
 	if len(store.items) != 2 {
-		t.Fatal("the second server replaced the token of the first server")
+		t.Fatal("the store lost the token that it could not delete")
 	}
 	store.dropErr = nil
-	_, err = account.Enroll(ctx, address, "", token)
+	_, err = account.Enroll(ctx, address, "one", newCode(t, server))
 	must(t, err)
-	if len(store.items) != 1 {
+	if _, ok := store.items["https://two"+second.Device.DeviceID]; ok || len(store.items) != 2 {
 		t.Fatal("the token of the old server stays")
 	}
 }
@@ -215,9 +210,43 @@ func TestEnrollStopped(t *testing.T) {
 	store.setErr = errBroken
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := account.Enroll(ctx, address, "one", "admin")
+	_, err := account.Enroll(ctx, address, "one", newCode(t, server))
 	wantErr(t, err, errBroken)
 	if server.Devices()[0].Active() {
 		t.Fatal("the device without a token stays active")
+	}
+}
+
+// noSelf fails if the client sends a code as a device token.
+type noSelf struct {
+	registrar
+	t *testing.T
+}
+
+func (server noSelf) Self(context.Context, string) (vault.Device, error) {
+	server.t.Error("the code is not a device token")
+	return vault.Device{}, vault.ErrUnauthorized
+}
+
+func TestEnrollWithACode(t *testing.T) {
+	account, store, server := newAccount(t)
+	account.Server = noSelf{registrar{server: server}, t}
+	code, err := server.NewCode()
+	must(t, err)
+	store.setErr = errBroken
+	_, err = account.Enroll(context.Background(), address, "phone", code.Text)
+	wantErr(t, err, errBroken)
+	if server.Devices()[0].Active() {
+		t.Fatal("the device without a token stays active")
+	}
+	store.setErr = nil
+	_, err = account.Enroll(context.Background(), address, "phone", code.Text)
+	wantErr(t, err, vault.ErrUnauthorized)
+	code, err = server.NewCode()
+	must(t, err)
+	enrolled, err := account.Enroll(context.Background(), address, "phone", code.Text)
+	must(t, err)
+	if enrolled.Device.Name != "phone" {
+		t.Fatalf("device %+v", enrolled.Device)
 	}
 }

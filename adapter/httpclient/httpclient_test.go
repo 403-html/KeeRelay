@@ -121,7 +121,7 @@ func TestInvalidResponses(t *testing.T) {
 		ctx := context.Background()
 		_, latestErr := client.Latest(ctx)
 		_, uploadErr := client.Upload(ctx, vault.Upload{})
-		_, _, registerErr := client.Register(ctx, "admin", "name")
+		_, _, registerErr := client.Register(ctx, "123-456", "name")
 		_, selfErr := client.Self(ctx, "token")
 		for _, err := range []error{latestErr, uploadErr, registerErr, selfErr} {
 			if !errors.Is(err, ErrResponse) {
@@ -217,7 +217,7 @@ func TestNetworkErrors(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := client.Revoke(ctx, "admin", "id"); !errors.Is(err, context.Canceled) {
+	if err := client.Leave(ctx, "token"); !errors.Is(err, context.Canceled) {
 		t.Errorf("error %v, want canceled", err)
 	}
 }
@@ -252,14 +252,13 @@ func TestSizeLimits(t *testing.T) {
 	}
 }
 
-// TestDeviceList refuses an ID that can change a dialog or a terminal.
-func TestDeviceList(t *testing.T) {
-	for id, want := range map[string]error{"ab12": nil, "--text=evil": ErrResponse, `ab\u001b`: ErrResponse, "": ErrResponse} {
-		client := newClient(t, func(writer http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(writer, `{"devices":[{"id":"ab"},{"id":"`+id+`"}]}`)
-		})
-		if devices, err := client.Devices(context.Background(), "admin"); !errors.Is(err, want) || err == nil && len(devices) != 2 {
-			t.Errorf("ID %q: %+v, %v", id, devices, err)
+// TestOthers accepts only a number of devices that is not negative.
+func TestOthers(t *testing.T) {
+	for body, want := range map[string]int{`{"others":2}`: 2, `{"others":0}`: 0, `{"others":-1}`: -1, `{}`: -1} {
+		client := newClient(t, func(writer http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(writer, body) })
+		others, err := client.Others(context.Background())
+		if want < 0 && !errors.Is(err, ErrResponse) || want >= 0 && (err != nil || others != want) {
+			t.Errorf("%s: %d, %v", body, others, err)
 		}
 	}
 }

@@ -63,8 +63,8 @@ func TestPrivateText(t *testing.T) {
 
 func TestConnect(t *testing.T) {
 	for script, want := range map[string]tray.Connection{
-		"printf 'https://one\\na|b\\n'": {Server: "https://one", Token: "a|b"},
-		"printf '\\nsecret\\n'":         {Token: "secret"},
+		"printf 'https://one\\na|b\\n'": {Server: "https://one", Code: "a|b"},
+		"printf '\\nsecret\\n'":         {Code: "secret"},
 		"printf '\\n\\n'":               {},
 	} {
 		fake(t, script)

@@ -33,10 +33,9 @@ var flows = map[tray.Action]flow{
 	tray.Pause:       {(*Service).togglePause, false},
 	tray.Open:        {(*Service).open, false},
 	tray.History:     {(*Service).history, true},
-	tray.Devices:     {(*Service).devices, true},
 	tray.Server:      {(*Service).connect, true},
 	tray.ConfigFile:  {(*Service).openConfig, false},
-	tray.Lock:        {(*Service).forget, false},
+	tray.Lock:        {func(service *Service, ctx context.Context) error { return service.config.Daemon.Lock(ctx) }, false},
 	tray.DaemonLogin: {(*Service).toggleDaemonLogin, false},
 	tray.TrayLogin:   {(*Service).toggleTrayLogin, false},
 	tray.Diagnostics: {(*Service).diagnostics, true},
@@ -53,7 +52,11 @@ func (service *Service) Click(ctx context.Context, action tray.Action) {
 		}
 		defer service.dialog.Unlock()
 	}
-	err := flow.run(service, ctx)
+	service.report(ctx, action, flow.run(service, ctx))
+}
+
+// report shows the error of an action.
+func (service *Service) report(ctx context.Context, action tray.Action, err error) {
 	if err == nil || errors.Is(err, tray.ErrCancelled) || ctx.Err() != nil {
 		return
 	}
@@ -125,7 +128,12 @@ func (service *Service) diagnostics(ctx context.Context) error {
 	if health, err := service.config.Daemon.Health(ctx); err == nil {
 		known = &health
 	}
-	text := service.current().DiagnosticsText(known, service.config.Now())
+	// The number is only for a device that the server accepts.
+	var others *int
+	if count, err := service.config.Daemon.Others(ctx); err == nil {
+		others = &count
+	}
+	text := service.current().DiagnosticsText(known, others, service.config.Now())
 	return service.config.Dialogs.Show(ctx, name+" diagnostics", text)
 }
 
@@ -242,42 +250,6 @@ func (service *Service) accept(ctx context.Context) error {
 	return service.restore(ctx, latest)
 }
 
-func (service *Service) devices(ctx context.Context) error {
-	health, err := service.config.Daemon.Health(ctx)
-	if err != nil {
-		return err
-	}
-	token, err := service.adminToken(ctx, health.Server)
-	if err != nil {
-		return err
-	}
-	devices, err := service.listDevices(ctx, health.Server, token)
-	if err != nil {
-		// The admin possibly changed the token.
-		service.setAdmin(tray.Connection{})
-		return err
-	}
-	rows := tray.DeviceRows(devices, health.DeviceID, service.config.Now().Location())
-	if len(rows) == 0 {
-		return service.config.Dialogs.Show(ctx, name+" devices", "There are no active devices.\n")
-	}
-	index, err := service.config.Dialogs.Pick(ctx, tray.List{
-		Title: name + " devices", Text: "Devices with access to the server", Rows: texts(rows), Button: "Revoke…",
-	})
-	if err != nil {
-		return err
-	}
-	device := rows[index].Key
-	if _, err := service.config.Dialogs.Ask(ctx, tray.Question{
-		Title: name, First: "Revoke", Cancel: "Cancel",
-		Text: fmt.Sprintf("Revoke %q (%s)?\n\nThe device cannot sync any more. It keeps its copy of the database. "+
-			"You cannot undo this.", device.Name, device.DeviceID),
-	}); err != nil {
-		return err
-	}
-	return service.config.Daemon.Revoke(ctx, health.Server, token, device.DeviceID)
-}
-
 func texts[key any](rows []tray.Row[key]) []string {
 	var list []string
 	for _, row := range rows {
@@ -289,11 +261,17 @@ func texts[key any](rows []tray.Row[key]) []string {
 // connect changes the server, or sets up this device. One form has the
 // address and the token. It comes again if the server needs another token.
 func (service *Service) connect(ctx context.Context) error {
+	return service.connectTo(ctx, "", "")
+}
+
+// connectTo asks for a server and a code. server and database are the
+// values for a new copy, or empty.
+func (service *Service) connectTo(ctx context.Context, server, database string) error {
 	health, err := service.config.Daemon.Health(ctx)
 	if err != nil {
 		return err
 	}
-	server, database, hint := health.Server, "", ""
+	server, hint := cmp.Or(health.Server, server), ""
 	for {
 		form, err := service.config.Dialogs.Connect(ctx, name+" server", connectText(server, hint))
 		if err != nil {
@@ -305,12 +283,14 @@ func (service *Service) connect(ctx context.Context) error {
 				return err
 			}
 		}
-		err = service.link(ctx, server, database, strings.TrimSpace(form.Token))
+		err = service.link(ctx, server, database, strings.TrimSpace(form.Code))
 		switch {
 		case errors.Is(err, replica.ErrNoToken):
-			hint = "The server needs a token for this device."
+			hint = "The server needs a code for this device."
+		case errors.Is(err, vault.ErrNotACode):
+			hint = "This is not a code. A code has 6 digits, for example 123-456."
 		case errors.Is(err, vault.ErrUnauthorized):
-			hint = "The server does not accept this token."
+			hint = "The server does not accept this code. A code works one time, for 20 minutes."
 		default:
 			return err
 		}
@@ -322,71 +302,36 @@ func connectText(server, hint string) string {
 	if server != "" {
 		text = "Current server: " + server + "\nAn empty address keeps this server."
 	}
-	text += "\n\nUse the admin token or a device token. A connected device needs the admin token only for its devices list."
+	text += "\n\nTo get a code, run \"keerelay-server code\" on the server."
 	if hint != "" {
 		return hint + "\n\n" + text
 	}
 	return text
 }
 
-// link connects the device. It sends the token only if it is necessary,
-// and then finds out if it is the admin token.
-func (service *Service) link(ctx context.Context, server, database, token string) error {
-	connect := func(token string) error {
-		return service.unlocked(ctx, func() error { return service.config.Daemon.Connect(ctx, server, database, token) })
+// link connects the device. It sends the code only if it is necessary.
+// If the system does not trust the certificate, it asks for its file.
+func (service *Service) link(ctx context.Context, server, database, code string) error {
+	connect := func(code, caFile string) error {
+		return service.unlocked(ctx, func() error {
+			return service.config.Daemon.Connect(ctx, server, database, code, caFile)
+		})
 	}
-	err := connect("")
-	enroll := errors.Is(err, replica.ErrNoToken) && token != ""
-	if enroll {
-		err = connect(token)
+	err := connect("", "")
+	if errors.Is(err, replica.ErrNoToken) && code != "" {
+		err = connect(code, "")
 	}
-	if err != nil {
-		return err
+	if errors.Is(err, replica.ErrCertificate) {
+		caFile, fileErr := service.config.Dialogs.File(ctx, "Certificate of the server, for example cert.pem", false)
+		if fileErr != nil {
+			return fileErr
+		}
+		err = connect(code, caFile)
 	}
-	service.refreshHealth(ctx)
-	if token == "" {
-		return nil
-	}
-	_, err = service.listDevices(ctx, server, token)
-	if enroll && errors.Is(err, vault.ErrUnauthorized) {
-		// This is a device token, and the device is now connected.
-		return nil
+	if err == nil {
+		service.refreshHealth(ctx)
 	}
 	return err
-}
-
-// listDevices keeps the token in memory if it is the admin token.
-func (service *Service) listDevices(ctx context.Context, server, token string) ([]vault.Device, error) {
-	devices, err := service.config.Daemon.Devices(ctx, server, token)
-	if err == nil {
-		service.setAdmin(tray.Connection{Server: server, Token: token})
-	}
-	return devices, err
-}
-
-func (service *Service) setAdmin(admin tray.Connection) {
-	service.lock.Lock()
-	defer service.lock.Unlock()
-	service.admin = admin
-}
-
-// adminToken returns the token for this server only. It asks if there is
-// none.
-func (service *Service) adminToken(ctx context.Context, server string) (string, error) {
-	service.lock.Lock()
-	admin := service.admin
-	service.lock.Unlock()
-	if admin.Token != "" && admin.Server == server {
-		return admin.Token, nil
-	}
-	return service.config.Dialogs.Secret(ctx, name+" devices",
-		"Admin token of "+server+".\nKeeRelay keeps it in memory until you quit.")
-}
-
-// forget removes the admin token here and the password in the daemon.
-func (service *Service) forget(ctx context.Context) error {
-	service.setAdmin(tray.Connection{})
-	return service.config.Daemon.Lock(ctx)
 }
 
 func (service *Service) selectDatabase(ctx context.Context) (string, error) {

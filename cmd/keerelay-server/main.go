@@ -46,6 +46,11 @@ func run(args []string, out io.Writer) int {
 	if len(args) > 0 && args[0] == "health" {
 		return health(args[1:], http.DefaultTransport)
 	}
+	if len(args) > 0 {
+		if _, ok := controlCommands[args[0]]; ok {
+			return control(args[0], args[1:], out, os.Getenv)
+		}
+	}
 	flags := flag.NewFlagSet("keerelay-server", flag.ContinueOnError)
 	path := flags.String("config", os.Getenv("KEERELAY_CONFIG"), "YAML configuration file")
 	if err := flags.Parse(args); err != nil {
@@ -70,6 +75,11 @@ func serve(path string, logger *slog.Logger) error {
 	}
 	defer func() { _ = parts.lock.Close() }()
 	service, hub := parts.service, parts.hub
+	if control, err := listenControl(conf.DataDir, owner{service, hub}, logger); err != nil {
+		logger.Warn("keerelay-server code does not work", slog.String("error", err.Error()))
+	} else {
+		defer func() { _ = control.Close() }()
+	}
 	server := newServer(conf, newAPI(conf, parts, logger), logger)
 	server.RegisterOnShutdown(hub.Close)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -102,10 +112,6 @@ type parts struct {
 }
 
 func newParts(conf config, logger *slog.Logger) (parts, error) {
-	token, err := adminToken(os.Getenv)
-	if err != nil {
-		return parts{}, err
-	}
 	ret, err := conf.relayRetention()
 	if err != nil {
 		return parts{}, err
@@ -116,7 +122,7 @@ func newParts(conf config, logger *slog.Logger) (parts, error) {
 	}
 	hub := httpapi.NewHub()
 	service, err := relay.New(relay.Config{
-		Retention: ret, AdminToken: token, MaxStorage: conf.MaxStorage, Logger: logger,
+		Retention: ret, MaxStorage: conf.MaxStorage, Logger: logger,
 	}, fsstore.Revisions{Dir: conf.DataDir}, fsstore.Devices{Dir: conf.DataDir}, hub)
 	if err != nil {
 		_ = lock.Close()

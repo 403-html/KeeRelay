@@ -126,26 +126,9 @@ const kilobyte = 1024
 
 func size(bytes int64) string { return fmt.Sprintf("%d KB", (bytes+kilobyte-1)/kilobyte) }
 
-// DeviceRows lists the active devices. A row starts with the ID, because a
-// name can look like an option of the program that shows the list.
-func DeviceRows(devices []vault.Device, self string, zone *time.Location) []Row[vault.Device] {
-	var rows []Row[vault.Device]
-	for _, device := range devices {
-		if !device.Active() {
-			continue
-		}
-		text := fmt.Sprintf("%s   %s   added %s   at revision %d", device.DeviceID,
-			unquoted(device.Name), device.Created.In(zone).Format(time.DateOnly), device.Base)
-		if device.DeviceID == self {
-			text += "   this device"
-		}
-		rows = append(rows, Row[vault.Device]{device, text})
-	}
-	return rows
-}
-
 // DiagnosticsText describes the daemon. health is nil without a daemon.
-func (view View) DiagnosticsText(health *status.Health, now time.Time) string {
+// others is nil if the server does not tell the number of other devices.
+func (view View) DiagnosticsText(health *status.Health, others *int, now time.Time) string {
 	var out strings.Builder
 	line := func(name, value string) {
 		if value != "" {
@@ -170,6 +153,9 @@ func (view View) DiagnosticsText(health *status.Health, now time.Time) string {
 	line("Password", choose(health.Unlocked, "in the memory of the daemon", "not in memory"))
 	line("Server", health.Server)
 	line("Device", strings.TrimSpace(unquoted(health.DeviceName)+" "+health.DeviceID))
+	if others != nil {
+		line("Other devices", fmt.Sprint(*others))
+	}
 	line("Database", health.Database)
 	line("Settings file", health.ConfigFile)
 	line("Process", fmt.Sprintf("%d, started %s", health.Process, clock(health.Started, now)))
@@ -181,4 +167,10 @@ func choose(first bool, yes, other string) string {
 		return yes
 	}
 	return other
+}
+
+// RemoveText asks before the removal of a copy.
+func RemoveText(name string) string {
+	return fmt.Sprintf("Remove the copy %q?\n\nThe server revokes it, and this computer forgets its settings. "+
+		"The database file stays.", name)
 }

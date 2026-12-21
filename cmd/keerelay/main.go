@@ -37,18 +37,18 @@ const (
 
 // A command waits 30 seconds for a sync of the daemon.
 const (
-	lockTries = 120
-	lockDelay = 250 * time.Millisecond
+	leaveTimeout = 10 * time.Second
+	lockTries    = 120
+	lockDelay    = 250 * time.Millisecond
 )
 
 // Environment variables of keerelay.
 const (
-	envDir        = devicestore.EnvDir
-	envPassword   = "KEERELAY_PASSWORD"
-	envAdminToken = "KEERELAY_ADMIN_TOKEN"
+	envDir      = devicestore.EnvDir
+	envPassword = "KEERELAY_PASSWORD"
 )
 
-const usage = `Usage: keerelay <command> [flags] [arguments]
+const usage = `Usage: keerelay [-copy <name>] <command> [flags] [arguments]
 
   init [file]           Set up this device and do the first sync
   sync                  Upload, download or merge the changes
@@ -65,6 +65,8 @@ const usage = `Usage: keerelay <command> [flags] [arguments]
   unlock, lock          Give the daemon the master password, or remove it
 
 The settings are in config.yaml. "keerelay status" shows its path.
+-copy selects another copy of the vault on this computer, for example a USB
+drive. "keerelay -copy usb init /media/usb/vault.kdbx" adds one.
 Run "keerelay <command> -h" for the flags of a command.
 `
 
@@ -80,7 +82,12 @@ type program struct {
 	transport func(caPEM []byte) (http.RoundTripper, error)
 	tokens    client.Tokens
 	pause     client.Pause
-	store     devicestore.Store
+	// store is the directory of the selected copy. home is the directory
+	// of the main copy, and copyName is empty for it.
+	store, home devicestore.Store
+	copyName    string
+	// newCopy is true if the command makes the copy.
+	newCopy bool
 	// lockTries is how often a command waits for another command.
 	lockTries int
 	// daemonTimes are the times of the daemon.
@@ -141,6 +148,11 @@ func pause(ctx context.Context, delay time.Duration) error {
 }
 
 func (program *program) run(ctx context.Context, args []string) int {
+	name, args, err := splitCopy(args)
+	if err != nil {
+		return program.exitCode(err)
+	}
+	program.copyName = name
 	if len(args) == 0 {
 		_, _ = fmt.Fprint(program.errs, usage)
 		return exitError
@@ -154,10 +166,10 @@ func (program *program) run(ctx context.Context, args []string) int {
 		_, _ = fmt.Fprintf(program.errs, "keerelay: unknown command %q. Run \"keerelay help\".\n", args[0])
 		return exitError
 	}
-	return program.code(program.start(ctx, selected, args))
+	return program.exitCode(program.start(ctx, selected, args))
 }
 
-func (program *program) code(err error) int {
+func (program *program) exitCode(err error) int {
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 		return exitOK
@@ -175,20 +187,32 @@ func (program *program) start(ctx context.Context, selected command, args []stri
 	if err != nil {
 		return err
 	}
-	program.store = devicestore.Store{Dir: dir}
+	program.home = devicestore.Store{Dir: dir}
+	if err := program.useCopy(args[0]); err != nil {
+		return err
+	}
 	if selected.shared {
 		if err := program.store.MakeDir(); err != nil {
 			return err
 		}
 		return selected.run(program, ctx, program.flags(args[0]), args[1:])
 	}
-	// The daemon looks at the new state. It is possibly not running.
-	defer func() { _, _ = program.call(ctx, ipc.Request{Command: ipc.Sync}) }()
-	return askUnlocked(ctx, program.secret, func(secret asker) error {
+	err = askUnlocked(ctx, program.secret, func(secret asker) error {
 		attempt := *program
 		attempt.secret = secret
 		return attempt.locked(ctx, selected, args)
 	})
+	if err == nil && args[0] == "reset" && program.copyName != "" {
+		return program.removeCopy(ctx)
+	}
+	if err != nil && program.newCopy {
+		// A failed init leaves no copy without a registration.
+		_ = program.home.RemoveCopy(program.copyName)
+	}
+	// The daemon looks at the new state. They are possibly not running.
+	_ = program.tellHome(ctx, ipc.Request{})
+	_, _ = program.call(ctx, ipc.Request{Command: ipc.Sync})
+	return err
 }
 
 // locked runs a command that changes the state.

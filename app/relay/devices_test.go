@@ -12,20 +12,6 @@ import (
 	"github.com/403-html/keerelay/core/vault"
 )
 
-func TestAdmin(t *testing.T) {
-	fix := newFixture(t)
-	if err := fix.service.Admin(adminToken); err != nil {
-		t.Fatalf("Admin() error = %v", err)
-	}
-	if err := fix.service.Admin("wrong"); !errors.Is(err, vault.ErrUnauthorized) {
-		t.Fatalf("Admin(wrong) error = %v", err)
-	}
-	fix.service.config.AdminToken = ""
-	if err := fix.service.Admin(""); !errors.Is(err, vault.ErrUnauthorized) {
-		t.Fatalf("Admin() without a token error = %v", err)
-	}
-}
-
 func TestRegisterAndAuthenticate(t *testing.T) {
 	fix := newFixture(t)
 	device, token := fix.register(t, "  laptop ")
@@ -49,15 +35,15 @@ func TestRegisterAndAuthenticate(t *testing.T) {
 func TestRegisterRejects(t *testing.T) {
 	fix := newFixture(t)
 	for _, name := range []string{"", " ", "a\nb", "a\u200bb", "a\u202eb", strings.Repeat("x", maxNameLen+1)} {
-		if _, _, err := fix.service.Register(name); !errors.Is(err, vault.ErrBadRequest) {
+		if _, _, err := fix.add(name); !errors.Is(err, vault.ErrBadRequest) {
 			t.Errorf("Register(%q) error = %v", name, err)
 		}
 	}
-	if _, _, err := fix.service.Register(strings.Repeat("é", maxNameLen)); err != nil {
+	if _, _, err := fix.add(strings.Repeat("é", maxNameLen)); err != nil {
 		t.Errorf("Register(64 letters) error = %v", err)
 	}
 	fix.devices.failSave = true
-	if _, _, err := fix.service.Register("x"); !errors.Is(err, errBoom) {
+	if _, _, err := fix.add("x"); !errors.Is(err, errBoom) {
 		t.Errorf("Register() error = %v", err)
 	}
 	if len(fix.service.Devices()) != 2 {
@@ -67,13 +53,29 @@ func TestRegisterRejects(t *testing.T) {
 
 func TestRegisterNeedsRandom(t *testing.T) {
 	fix := newFixture(t)
+	code := fix.code(t)
 	fix.service.config.Random = strings.NewReader("short")
-	if _, _, err := fix.service.Register("x"); err == nil {
-		t.Fatal("Register() without random data did not fail")
+	if _, _, err := fix.service.Pair(code, "x", "a"); err == nil {
+		t.Fatal("Pair() without random data did not fail")
 	}
 	fix.service.config.Random = strings.NewReader(strings.Repeat("r", idBytes))
-	if _, _, err := fix.service.Register("x"); err == nil {
-		t.Fatal("Register() without random data for the token did not fail")
+	if _, _, err := fix.service.Pair(code, "x", "a"); err == nil {
+		t.Fatal("Pair() without random data for the token did not fail")
+	}
+}
+
+func TestOthers(t *testing.T) {
+	fix := newFixture(t)
+	phone, _ := fix.register(t, "phone")
+	fix.register(t, "tablet")
+	if err := fix.service.Revoke(fix.writer); err != nil {
+		t.Fatal(err)
+	}
+	if got := fix.service.Others(phone.DeviceID); got != 1 {
+		t.Fatalf("Others() = %d, want 1", got)
+	}
+	if got := fix.service.Others("missing"); got != 2 {
+		t.Fatalf("Others(missing) = %d, want 2", got)
 	}
 }
 

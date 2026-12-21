@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 
 	"github.com/403-html/keerelay/core/vault"
@@ -107,8 +106,8 @@ func (client *Client) Acknowledge(ctx context.Context, number uint64) error {
 	}, nil)
 }
 
-// Register makes a new device with the admin token.
-func (client *Client) Register(ctx context.Context, adminToken, name string) (vault.Device, string, error) {
+// Register makes a new device with a code.
+func (client *Client) Register(ctx context.Context, code, name string) (vault.Device, string, error) {
 	body, err := json.Marshal(map[string]string{"name": name})
 	if err != nil {
 		return vault.Device{}, "", err
@@ -118,7 +117,7 @@ func (client *Client) Register(ctx context.Context, adminToken, name string) (va
 		Token string `json:"token"`
 	}
 	err = client.json(ctx, call{
-		method: http.MethodPost, path: "/v1/devices", token: adminToken, body: body,
+		method: http.MethodPost, path: "/v1/devices", token: code, body: body,
 	}, &device)
 	if err == nil && (!deviceID.MatchString(device.DeviceID) || device.Token == "") {
 		err = ErrResponse
@@ -126,28 +125,24 @@ func (client *Client) Register(ctx context.Context, adminToken, name string) (va
 	return device.Device, device.Token, err
 }
 
-// Devices returns all devices with the admin token.
-func (client *Client) Devices(ctx context.Context, adminToken string) ([]vault.Device, error) {
-	var body struct {
-		Devices []vault.Device `json:"devices"`
-	}
-	err := client.json(ctx, call{method: http.MethodGet, path: "/v1/devices", token: adminToken}, &body)
-	if err != nil {
-		return nil, err
-	}
-	for _, device := range body.Devices {
-		if !deviceID.MatchString(device.DeviceID) {
-			return nil, fmt.Errorf("%w: bad device ID", ErrResponse)
-		}
-	}
-	return body.Devices, nil
+// Leave revokes the device that the token belongs to.
+func (client *Client) Leave(ctx context.Context, token string) error {
+	return client.json(ctx, call{method: http.MethodDelete, path: "/v1/device", token: token}, nil)
 }
 
-// Revoke revokes a device with the admin token.
-func (client *Client) Revoke(ctx context.Context, adminToken, device string) error {
-	return client.json(ctx, call{
-		method: http.MethodDelete, path: "/v1/devices/" + url.PathEscape(device), token: adminToken,
-	}, nil)
+// Others returns the number of other active devices. The server does not
+// tell which devices they are.
+func (client *Client) Others(ctx context.Context) (int, error) {
+	var body struct {
+		Others *int `json:"others"`
+	}
+	if err := client.json(ctx, call{method: http.MethodGet, path: "/v1/device", token: client.token}, &body); err != nil {
+		return 0, err
+	}
+	if body.Others == nil || *body.Others < 0 {
+		return 0, fmt.Errorf("%w: no number of devices", ErrResponse)
+	}
+	return *body.Others, nil
 }
 
 // Self returns the device that the token belongs to.

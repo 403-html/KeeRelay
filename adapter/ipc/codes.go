@@ -20,6 +20,8 @@ var codes = []struct {
 	{"credentials", replica.ErrCredentials},
 	{"token", replica.ErrNoToken},
 	{"unauthorized", vault.ErrUnauthorized},
+	{"not_a_code", vault.ErrNotACode},
+	{"certificate", replica.ErrCertificate},
 	{"unresolved", replica.ErrUnresolved},
 }
 

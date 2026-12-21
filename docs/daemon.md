@@ -89,6 +89,7 @@ the last sync. After a failure, events do not make the wait shorter.
 | `pending` | A sync starts soon. | Nothing. |
 | `offline` | The server is not available. Continue to work on the local file. | Nothing. |
 | `waiting` | Another program uses the file. | Close the database in the KeePass app. |
+| `away` | The database file is not there, for example on a drive that is not connected. The daemon never makes the file again. | Connect the drive. To download the file again, run `keerelay init`. |
 | `locked` | A merge needs the master password. | Run `keerelay unlock`. |
 | `conflict` | Both sides changed the same data. | Select a version. See [client.md](client.md#resolve-conflicts). |
 | `paused` | You stopped the automatic sync. | Run `keerelay resume`. |
@@ -99,6 +100,14 @@ doubles each time, up to 5 minutes. In the status `locked`, the daemon
 waits for `unlock` or a change, and tries again each 10 minutes.
 
 The status, a pause and the conflicts stay after a restart.
+
+## Copies
+
+The main daemon also runs a daemon for each other
+[copy](client.md#copies) on this computer. Each copy has its own socket,
+status, password and sync. The lines of a copy in the log have its name,
+for example `copy=usb`. If the main daemon runs, `keerelay -copy usb init`
+starts the daemon of the new copy at once.
 
 ## Master password
 
@@ -159,7 +168,7 @@ also has that revision until its cleanup.
 All commands of the sync client also work while the daemon runs. Only one
 process at a time changes the sync state. A command waits up to 30 seconds
 for a sync of the daemon. After the command, the daemon looks at the new
-state. While a command asks for a password or a token, the daemon and the
+state. While a command asks for a password or a code, the daemon and the
 tray client can work.
 
 ## Local connection
@@ -191,19 +200,26 @@ The [tray client](tray.md) uses the same socket. The path is `daemon/daemon.sock
 | `resolve` | `choices` | |
 | `revisions` | | `revisions` |
 | `restore` | `revision`, `sha256` | |
-| `devices` | `server`, `token` | `devices` |
-| `revoke` | `server`, `token`, `device_id` | |
-| `connect` | `server`, `database`, `token` | |
+| `others` | | `others` |
+| `connect` | `server`, `database`, `code`, `ca_file` | |
+| `leave` | | `warning` |
+| `copies` | `copy`, `remove` | `copies` |
 
 - Each response has the `report` and its `number`. `wait` answers when the
   number is not `after`. So a program gets each change without polling.
 - A failed command has an `error`. `code` is `locked`, `credentials`,
-  `token`, `unauthorized` or `unresolved` if a program can handle the error.
+  `token`, `unauthorized`, `not_a_code`, `certificate` or `unresolved` if a program can handle the error.
 - `sync` does nothing during a pause. `sync_now` does one sync and stays
   paused.
 - `restore` fails if the revision does not have the digest in `sha256`.
-- `devices` and `revoke` need the admin token. The daemon does not store it.
-  It sends the token only if `server` is the server in the settings.
+- `others` is the number of other active devices on the server.
+- `leave` revokes the copy on the server and forgets it. A `warning` tells
+  if the server did not revoke it. The settings of the main copy stay
+  without a server and a database.
+- `copies` lists the other copies. With `copy`, it makes that copy and
+  starts its daemon. With `copy` and `remove`, it stops the daemon of the
+  copy and deletes its settings. A copy must leave first. Only the main
+  daemon has this command.
 - `connect` does the steps of `keerelay init`, with the
   [extra checks](#extra-checks) of the daemon.
 

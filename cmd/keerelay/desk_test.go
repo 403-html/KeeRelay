@@ -105,38 +105,39 @@ func TestDeskRestores(t *testing.T) {
 	travel.wait(status.Synced, func() bool { return travel.secret() == "first-pass" })
 }
 
-func TestDeskManagesDevices(t *testing.T) {
+// TestDeskCountsDevices shows the number of other devices, and connects
+// a revoked device again with a new code.
+func TestDeskCountsDevices(t *testing.T) {
 	t.Parallel()
 	home, travel := daemons(t)
 	desk, ctx := home.client(), context.Background()
-	if _, err := desk.Devices(ctx, serverURL, "wrong"); !errors.Is(err, vault.ErrUnauthorized) {
-		t.Errorf("error %v", err)
+	if others, err := desk.Others(ctx); err != nil || others != 1 {
+		t.Fatalf("Others() = %d, %v", others, err)
 	}
-	if _, err := desk.Devices(ctx, "https://other.example", adminToken); err == nil || err.Error() != replica.ErrOtherServer.Error() {
-		t.Error("the token went to another server")
-	}
-	devices, err := desk.Devices(ctx, serverURL+"/", adminToken)
-	check(t, err)
 	health, err := travel.client().Health(ctx)
 	check(t, err)
-	if len(devices) != 2 || health.DeviceID != devices[1].DeviceID || health.Server != serverURL {
-		t.Fatalf("devices %+v, health %+v", devices, health)
+	check(t, home.handler.(testHandler).service.Revoke(health.DeviceID))
+	if others, err := desk.Others(ctx); err != nil || others != 0 {
+		t.Fatalf("Others() after a revoke = %d, %v", others, err)
 	}
-	check(t, desk.Revoke(ctx, serverURL, adminToken, health.DeviceID))
 	check(t, travel.client().Sync(ctx))
 	if report := travel.wait(status.Error, always); report.Cause != status.CauseAccess {
 		t.Errorf("report %+v", report)
 	}
-	// A new token connects the device again.
-	if err := travel.client().Connect(ctx, "", "", ""); !errors.Is(err, replica.ErrNoToken) {
+	if _, err := travel.client().Others(ctx); !errors.Is(err, vault.ErrUnauthorized) {
+		t.Errorf("Others() of a revoked device: %v", err)
+	}
+	// A new code connects the device again.
+	if err := travel.client().Connect(ctx, "", "", "", ""); !errors.Is(err, replica.ErrNoToken) {
 		t.Errorf("error %v", err)
 	}
-	check(t, travel.client().Connect(ctx, "", "", adminToken))
+	code := newCode(t, travel.handler)
+	check(t, travel.client().Connect(ctx, "", "", code, ""))
 	travel.wait(status.Synced, always)
 	for _, side := range []*background{home, travel} {
 		side.stop()
 		side.output.WriteString(side.log.String())
-		side.wantNoSecrets(adminToken)
+		side.wantNoSecrets(code)
 	}
 }
 
@@ -148,16 +149,19 @@ func TestDeskSetsUpADevice(t *testing.T) {
 	background, ctx := machine.startDaemon(), context.Background()
 	desk := background.client()
 	background.wait(status.Error, always)
-	if err := desk.Connect(ctx, "http://example.com", machine.path, adminToken); err == nil {
+	if err := desk.Connect(ctx, "http://example.com", machine.path, "123-456", ""); err == nil {
 		t.Error("an address without TLS is not an error")
 	}
-	if err := desk.Connect(ctx, serverURL, machine.path, "wrong"); !errors.Is(err, vault.ErrUnauthorized) {
+	if err := desk.Connect(ctx, serverURL, machine.path, "wrong", ""); !errors.Is(err, vault.ErrNotACode) {
+		t.Errorf("error %v", err)
+	}
+	if err := desk.Connect(ctx, serverURL, machine.path, "999-999", ""); !errors.Is(err, vault.ErrUnauthorized) {
 		t.Errorf("error %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(machine.env[envDir], "config.yaml")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a failed connection wrote the settings: %v", err)
 	}
-	check(t, desk.Connect(ctx, serverURL, machine.path, adminToken))
+	check(t, desk.Connect(ctx, serverURL, machine.path, newCode(t, machine.handler), ""))
 	background.wait(status.Synced, background.revision(1))
 	if _, err := ipc.Call(ctx, desk.Dir, ipc.Request{Command: "what"}); err == nil {
 		t.Error("an unknown command is not an error")
@@ -191,4 +195,26 @@ func TestProtectedTitle(t *testing.T) {
 	if got := versionText(version, true); got != `"bank"` {
 		t.Errorf("text %q", got)
 	}
+}
+
+// TestCodes adds one device with the tray client and one in a terminal.
+func TestCodes(t *testing.T) {
+	t.Parallel()
+	home, _ := daemons(t)
+	ctx := context.Background()
+	phone := newMachine(t, home.handler)
+	background := phone.startDaemon()
+	if report := background.wait(status.Error, always); report.Cause != status.CauseSetup {
+		t.Errorf("a new device has the cause %q", report.Cause)
+	}
+	desk := background.client()
+	check(t, desk.Connect(ctx, serverURL, phone.path, newCode(t, home.handler), ""))
+	if phone.secret() != "first-pass" {
+		t.Error("the phone did not get the database")
+	}
+	tablet := newMachine(t, home.handler)
+	tablet.answer = newCode(t, home.handler)
+	tablet.want(tablet.run(exitOK, "init", "-server", serverURL, "-name", "tablet", tablet.path), `"tablet"`)
+	tablet.env[envDir] = filepath.Join(tablet.dir, "other")
+	tablet.want(tablet.run(exitError, "init", "-server", serverURL, filepath.Join(tablet.dir, "other.kdbx")), "A code works one time")
 }

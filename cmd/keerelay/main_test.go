@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -31,11 +32,10 @@ import (
 )
 
 const (
-	serverURL  = "https://keerelay.test"
-	adminToken = "admin-token-for-the-client-tests"
-	master     = "master-password"
-	seed       = "JBSWY3DPEHPK3PXP"
-	notes      = "the-secret-notes"
+	serverURL = "https://keerelay.test"
+	master    = "master-password"
+	seed      = "JBSWY3DPEHPK3PXP"
+	notes     = "the-secret-notes"
 )
 
 // handlerTransport calls the server without a network.
@@ -76,7 +76,7 @@ type machine struct {
 	// output collects all text that the commands print.
 	output  bytes.Buffer
 	prompts []string
-	// answer is the token that the user types.
+	// answer is the code that the user types. Empty gives a new code.
 	answer string
 	env    map[string]string
 	// creds open the database if it has a key file.
@@ -85,18 +85,35 @@ type machine struct {
 	lockTries int
 }
 
+// testHandler is the API of a test server. The tests use the service for
+// codes, as "keerelay-server code" does.
+type testHandler struct {
+	http.Handler
+	service *relay.Service
+}
+
 func newHandler(t *testing.T, logs *bytes.Buffer) http.Handler {
 	t.Helper()
 	dir, hub := t.TempDir(), httpapi.NewHub()
-	service, err := relay.New(relay.Config{AdminToken: adminToken},
+	service, err := relay.New(relay.Config{},
 		fsstore.Revisions{Dir: dir}, fsstore.Devices{Dir: dir}, hub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return httpapi.New(httpapi.Config{
+	return testHandler{service: service, Handler: httpapi.New(httpapi.Config{
 		Vault: service, Hub: hub, Logger: slog.New(slog.NewTextHandler(logs, nil)),
 		MaxUpload: 1 << 20, KeepAlive: time.Second,
-	})
+	})}
+}
+
+// newCode returns a code of the test server.
+func newCode(t *testing.T, handler http.Handler) string {
+	t.Helper()
+	code, err := handler.(testHandler).service.NewCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code.Text
 }
 
 func newMachine(t *testing.T, handler http.Handler) *machine {
@@ -104,7 +121,7 @@ func newMachine(t *testing.T, handler http.Handler) *machine {
 	dir := t.TempDir()
 	return &machine{
 		t: t, dir: dir, path: filepath.Join(dir, "vault.kdbx"), handler: handler,
-		tokens: memoryTokens{}, answer: adminToken, env: map[string]string{envDir: filepath.Join(dir, "config")},
+		tokens: memoryTokens{}, env: map[string]string{envDir: filepath.Join(dir, "config")},
 	}
 }
 
@@ -126,8 +143,8 @@ func (machine *machine) program(output io.Writer) *program {
 		getenv: func(key string) string { return machine.env[key] },
 		secret: func(_ context.Context, text string) (string, error) {
 			machine.prompts = append(machine.prompts, text)
-			if strings.HasPrefix(text, "Admin token") {
-				return machine.answer, nil
+			if strings.HasPrefix(text, "Code for") {
+				return cmp.Or(machine.answer, newCode(machine.t, machine.handler)), nil
 			}
 			return master, nil
 		},
@@ -218,7 +235,7 @@ func (machine *machine) wantNoSecrets(secrets ...string) {
 }
 
 // allSecrets are the secrets that no output and no file can have.
-var allSecrets = []string{master, adminToken, seed, notes, "first-pass", "home-pass", "travel-pass"}
+var allSecrets = []string{master, seed, notes, "first-pass", "home-pass", "travel-pass"}
 
 // newMachines returns two devices with the same revision.
 func newMachines(t *testing.T, logs *bytes.Buffer) (*machine, *machine) {
@@ -228,7 +245,6 @@ func newMachines(t *testing.T, logs *bytes.Buffer) (*machine, *machine) {
 	home.create()
 	home.want(home.run(exitOK, "init", "-server", serverURL, "-name", "home", home.path), `"home"`, "Uploaded", "revision 1")
 	// The second device has a config that the user wrote.
-	travel.env[envAdminToken] = adminToken
 	travel.config("server: " + serverURL + "/\ndatabase: ../vault.kdbx # my vault\n")
 	travel.want(travel.run(exitOK, "init", "-name", "travel"), `"travel"`, "Downloaded", "revision 1")
 	home.want(home.run(exitOK, "sync"), "Nothing to do")
@@ -263,7 +279,8 @@ func TestTwoDevices(t *testing.T) {
 	travel.run(exitOK, "sync")
 	home.edit("home-pass")
 	home.want(home.run(exitOK, "status"), "Changed:  yes")
-	if len(home.prompts) != 1 || len(travel.prompts) != 0 {
+	// The only question of each device is the code of its setup.
+	if len(home.prompts) != 1 || len(travel.prompts) != 1 {
 		t.Fatalf("a transfer asked for a secret: %v %v", home.prompts, travel.prompts)
 	}
 	home.want(home.run(exitConflicts, "sync"), "Nothing was published", "0 of 1", "no choice")
@@ -308,12 +325,12 @@ func TestInitAgain(t *testing.T) {
 func TestReset(t *testing.T) {
 	var logs bytes.Buffer
 	home, _ := newMachines(t, &logs)
-	home.want(home.run(exitOK, "reset"), "disconnected", `revoke device "home"`)
+	home.want(home.run(exitOK, "reset"), "disconnected", `The server revoked device "home"`)
 	if len(home.tokens) != 0 {
 		t.Error("the token stays after the reset")
 	}
 	home.want(home.run(exitError, "sync"), "run init")
-	home.run(exitOK, "reset")
+	home.want(home.run(exitOK, "reset"), "disconnected")
 	home.want(home.run(exitOK, "init"), "revision 1")
 }
 
@@ -331,10 +348,12 @@ func TestErrors(t *testing.T) {
 	machine.run(exitError, "init", "-token", "secret")
 	machine.want(machine.run(exitError, "init", "-server", "http://keerelay.test", machine.path), "https")
 	machine.answer = " "
-	machine.want(machine.run(exitError, "init", "-server", serverURL), "token is empty")
+	machine.want(machine.run(exitError, "init", "-server", serverURL), "code is empty")
 	machine.answer = "wrong-token"
-	machine.want(machine.run(exitError, "init"), "unauthorized")
-	machine.answer = adminToken
+	machine.want(machine.run(exitError, "init"), "not a code")
+	machine.answer = "999-999"
+	machine.want(machine.run(exitError, "init"), "does not accept this code")
+	machine.answer = ""
 	machine.want(machine.run(exitError, "init"), "the vault is empty")
 	machine.create()
 	machine.run(exitOK, "init")

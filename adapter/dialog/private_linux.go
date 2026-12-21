@@ -54,11 +54,11 @@ func arguments(question tray.Question, height int) []string {
 	return list
 }
 
-// Connect shows one form with the address and the token. The program
-// prints one line for each field, so the token is in no argument.
+// Connect shows one form with the address and the code. The program
+// prints one line for each field, so the code is in no argument.
 func (Dialogs) Connect(ctx context.Context, title, text string) (tray.Connection, error) {
 	output, err := exec.CommandContext(ctx, program, "--forms", "--title", title, "--text", text,
-		"--add-entry", "Server address", "--add-password", "Token", "--ok-label", "Connect",
+		"--add-entry", "Server address", "--add-password", "Code", "--ok-label", "Connect",
 		"--separator", "\n").Output()
 	if ctx.Err() != nil {
 		return tray.Connection{}, ctx.Err()
@@ -67,6 +67,6 @@ func (Dialogs) Connect(ctx context.Context, title, text string) (tray.Connection
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return tray.Connection{}, tray.ErrCancelled
 	}
-	server, token, _ := strings.Cut(strings.TrimSuffix(string(output), "\n"), "\n")
-	return tray.Connection{Server: server, Token: token}, result(err)
+	server, code, _ := strings.Cut(strings.TrimSuffix(string(output), "\n"), "\n")
+	return tray.Connection{Server: server, Code: code}, result(err)
 }

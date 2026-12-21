@@ -11,15 +11,10 @@ merge.
 2. Put a TLS certificate and its key in `certs/cert.pem` and
    `certs/key.pem`. The container runs as user 65532. Run
    `sudo chown 65532 certs/key.pem`, so that it can read the key.
-3. Make an admin token with 32 or more characters:
-   `openssl rand -base64 32 > admin-token.txt`.
-4. Change `keerelay.yaml` if necessary.
-5. Run `docker compose up -d`.
-6. Run `docker compose ps`. The status of `keerelay` is `healthy`.
-
-> [!CAUTION]
-> Keep `admin-token.txt` secret. The admin token can register and
-> revoke devices.
+3. Change `keerelay.yaml` if necessary.
+4. Run `docker compose up -d`.
+5. Run `docker compose ps`. The status of `keerelay` is `healthy`.
+6. Get a code for the first device. See [Devices](#devices).
 
 To use a reverse proxy for TLS, set `tls.behind_proxy: true` and remove
 `cert_file` and `key_file`. The server then serves plain HTTP on
@@ -50,28 +45,38 @@ The server needs `tls.cert_file` and `tls.key_file`, or
 Only one server can use a data directory. A second server on the same
 directory does not start.
 
-The admin token comes from `KEERELAY_ADMIN_TOKEN`, or from the file in
-`KEERELAY_ADMIN_TOKEN_FILE`, for example a Docker secret. Without an
-admin token, the device endpoints are off.
-
 ## Devices
 
 Each device has its own token. The server keeps only the SHA-256 digest
 of the token. It shows the token one time, when it registers the device.
 
-The `keerelay` client registers its device with `keerelay init`. See
-[client.md](client.md). To register a device without the client:
+Only the owner of the server manages the devices. Run these commands on
+the server, as the user of the server. With Docker, run
+`docker compose exec keerelay /keerelay-server <command>`.
 
-1. Register a device with the admin token:
+| Command | Description |
+| --- | --- |
+| `keerelay-server code` | Make a code, for example `123-456`, for one new device. Type it on the new device. See [client.md](client.md). |
+| `keerelay-server devices` | List the devices, with the ID, the name, the date of the registration and the date of the revoke. |
+| `keerelay-server revoke <id>` | Revoke a device. Its token stops working at once, and its event streams close. The device keeps its copy of the database. |
 
-   ```sh
-   curl -H "Authorization: Bearer $ADMIN" -d '{"name":"laptop"}' \
-     https://keerelay.example/v1/devices
-   ```
+The commands use the socket `control/code.sock` in the data directory. They
+need no token, because only the user of the server can open the socket.
+There is no admin token. So nothing on the network can add or revoke a
+device. A device only gets the number of other active devices, not their
+names.
 
-2. Copy the `token` from the response to the device.
-3. To revoke a device, send `DELETE /v1/devices/{id}` with the admin
-   token. The token stops working at once. Its event streams close.
+- A code works one time, for 20 minutes.
+- Each client network has 5 tries for a code. For IPv6, the network is
+  the /64 of the address. After 30 wrong tries in all, the code stops, and
+  the log has a warning.
+- There is only one open code. If you ask again, you get the same code.
+  A restart of the server ends the code.
+- The log shows each new code and each added device. It never shows a
+  code.
+
+A device can also revoke itself with `DELETE /v1/device`. `keerelay reset`
+does this.
 
 ## Sync rules
 
@@ -158,12 +163,11 @@ All endpoints other than `/healthz` need `Authorization: Bearer <token>`.
 | `GET /v1/revisions/{n}` | device | The metadata of revision `n`. |
 | `GET /v1/revisions/{n}/kdbx` | device | The data of revision `n`. |
 | `POST /v1/revisions/{n}/restore` | device | Restore revision `n` as a new revision. |
-| `GET /v1/device` | device | The device and its merge base. |
+| `GET /v1/device` | device | The device, its merge base and the number of other active devices (`others`). |
+| `DELETE /v1/device` | device | Revoke this device. |
 | `PUT /v1/device/base` | device | Set the merge base, `{"revision": n}`. |
 | `GET /v1/events` | device | Server-Sent Events for new revisions. |
-| `GET /v1/devices` | admin | All devices. |
-| `POST /v1/devices` | admin | Register a device, `{"name": "laptop"}`. |
-| `DELETE /v1/devices/{id}` | admin | Revoke a device. |
+| `POST /v1/devices` | code | Register a device, `{"name": "laptop"}`. The code is the bearer token. |
 
 A download with `If-None-Match` and the current ETag gets
 `304 Not Modified`. An error response is JSON, for example
@@ -192,7 +196,7 @@ slow, the stream sends only the newest revision.
 
 The server writes one JSON line for each request to the standard
 output. The line has the method, the route, the status, the duration
-and the device ID. The server never logs tokens, database data or
+and the device ID. The server never logs tokens, codes, database data or
 request bodies.
 
 ## Storage layout

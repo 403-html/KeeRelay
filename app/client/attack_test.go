@@ -172,8 +172,7 @@ func TestMovedWithANewKey(t *testing.T) {
 // TestNewRegistration checks that a new device ID acknowledges again.
 func TestNewRegistration(t *testing.T) {
 	home, _ := pair(t)
-	fresh, _, err := home.remote.server.Register("fresh")
-	must(t, err)
+	fresh, _ := register(t, home.remote.server, "fresh")
 	home.remote.device, home.service.DeviceID = fresh.DeviceID, fresh.DeviceID
 	home.sync()
 	for _, registered := range home.remote.server.Devices() {

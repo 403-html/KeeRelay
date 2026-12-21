@@ -31,9 +31,10 @@ type Devices interface {
 
 // Registrar is the port for the device endpoints of a server.
 type Registrar interface {
-	// Register needs the admin token. It returns the device token.
-	Register(ctx context.Context, adminToken, name string) (vault.Device, string, error)
-	Revoke(ctx context.Context, adminToken, deviceID string) error
+	// Register needs a code. It returns the device token.
+	Register(ctx context.Context, code, name string) (vault.Device, string, error)
+	// Leave revokes the device that the token belongs to.
+	Leave(ctx context.Context, token string) error
 	// Self returns the device that the token belongs to.
 	Self(ctx context.Context, token string) (vault.Device, error)
 }
@@ -88,17 +89,13 @@ type Enrolled struct {
 	CleanupError error
 }
 
-// Enroll stores a device token. If the token is not a device token, it
-// is the admin token, and Enroll registers a new device with it.
-func (account Account) Enroll(ctx context.Context, server, name, token string) (Enrolled, error) {
-	found, err := account.Server.Self(ctx, token)
-	if err == nil {
-		return account.save(server, found, token)
+// Enroll registers a new device with a code and stores its token. A text
+// that is not a code goes to no server.
+func (account Account) Enroll(ctx context.Context, server, name, code string) (Enrolled, error) {
+	if _, ok := vault.ParseCode(code); !ok {
+		return Enrolled{}, vault.ErrNotACode
 	}
-	if !errors.Is(err, vault.ErrUnauthorized) {
-		return Enrolled{}, err
-	}
-	found, deviceToken, err := account.Server.Register(ctx, token, name)
+	found, deviceToken, err := account.Server.Register(ctx, code, name)
 	if err != nil {
 		return Enrolled{}, err
 	}
@@ -110,11 +107,11 @@ func (account Account) Enroll(ctx context.Context, server, name, token string) (
 	// user possibly stopped the command, so this needs its own context.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
 	defer cancel()
-	return Enrolled{}, errors.Join(err, account.Server.Revoke(ctx, token, found.DeviceID))
+	return Enrolled{}, errors.Join(err, account.Server.Leave(ctx, deviceToken))
 }
 
 // Forget deletes the device token and the registration. The device stays
-// active on the server until an admin revokes it.
+// active on the server until the owner of the server revokes it.
 func (account Account) Forget() (replica.Device, error) {
 	device, err := account.Devices.LoadDevice()
 	if err != nil {
@@ -130,9 +127,9 @@ func (account Account) Forget() (replica.Device, error) {
 // then deletes the token of the old registration.
 func (account Account) save(server string, found vault.Device, token string) (Enrolled, error) {
 	device := replica.Device{Server: server, DeviceID: found.DeviceID, Name: found.Name}
-	old, err := account.Devices.LoadDevice()
-	if err != nil && !errors.Is(err, replica.ErrNotConfigured) {
-		return Enrolled{}, err
+	old, oldErr := account.Devices.LoadDevice()
+	if oldErr != nil && !errors.Is(oldErr, replica.ErrNotConfigured) {
+		return Enrolled{}, oldErr
 	}
 	if err := account.Tokens.Set(device, token); err != nil {
 		return Enrolled{}, err
@@ -141,7 +138,8 @@ func (account Account) save(server string, found vault.Device, token string) (En
 		return Enrolled{}, err
 	}
 	enrolled := Enrolled{Device: device}
-	if old.DeviceID != device.DeviceID || old.Server != device.Server {
+	// Each registration is a new device, so the old token is never needed.
+	if oldErr == nil {
 		enrolled.CleanupError = account.forget(old)
 	}
 	return enrolled, nil

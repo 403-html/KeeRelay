@@ -75,18 +75,24 @@ func run(startDaemon bool) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return show(ctx, ipc.Client{Dir: filepath.Join(dir, ipc.DirName)}, programs, startDaemon)
+	return show(ctx, dir, programs, startDaemon)
 }
 
 // show runs the tray in the main goroutine until the context or the user
 // ends it.
-func show(ctx context.Context, client ipc.Client, programs desktop.Desktop, startDaemon bool) error {
+func show(ctx context.Context, dir string, programs desktop.Desktop, startDaemon bool) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	screen := &traymenu.Screen{}
-	service := tray.New(tray.Config{
-		Daemon: client, Screen: screen, Dialogs: dialog.Dialogs{}, Desktop: programs,
-		Log: logProblem, Now: time.Now, Retry: retryTime, Quit: cancel,
+	screen, client := &traymenu.Screen{}, ipc.Client{Dir: filepath.Join(dir, ipc.DirName)}
+	service := tray.NewGroup(tray.GroupConfig{
+		Config: tray.Config{
+			Screen: screen, Dialogs: dialog.Dialogs{}, Desktop: programs,
+			Log: logProblem, Now: time.Now, Retry: retryTime, Quit: cancel,
+		},
+		Home: client,
+		Open: func(name string) tray.Daemon {
+			return ipc.Client{Dir: filepath.Join(devicestore.Store{Dir: dir}.Copy(name).Dir, ipc.DirName)}
+		},
 	})
 	screen.Clicked = func(action coretray.Action) { service.Click(ctx, action) }
 	return screen.Run(func() {

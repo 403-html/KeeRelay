@@ -49,8 +49,6 @@ type Retention struct {
 // Config is the configuration of the service.
 type Config struct {
 	Retention Retention
-	// AdminToken allows device management. Empty turns it off.
-	AdminToken string
 	// MaxStorage is the largest total size of all revisions, in bytes.
 	// 0 is no limit.
 	MaxStorage int64
@@ -73,6 +71,8 @@ type Service struct {
 	revList []vault.Revision
 	devLock sync.RWMutex
 	devList []vault.Device
+	// pairing is the open code, or nil. devLock protects it.
+	pairing *pairing
 }
 
 // New recovers the storage and loads the revisions and the devices.
