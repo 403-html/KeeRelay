@@ -148,6 +148,13 @@ also give `-ca-file cert.pem`. On Windows, start `keerelay daemon` yourself. See
 
 ## How it works
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/keerelay-flow-dark.svg">
+    <img src="docs/assets/keerelay-flow.svg" alt="Two computers each keep a full copy of the database. Each one uploads its changes to the server and downloads the changes of the other. The server keeps encrypted revisions. The daemon on each computer decrypts and merges." width="960">
+  </picture>
+</p>
+
 Your KeePass app saves a normal `.kdbx` file. The daemon uploads each
 save, and downloads the new revisions of other devices. If both sides
 changed, it merges them on the device, three-way and entry by entry. A
