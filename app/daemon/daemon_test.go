@@ -41,6 +41,8 @@ type world struct {
 	duration time.Duration
 	running  int
 	syncs    []time.Time
+	// counted is the number of syncs at the end of the last wait.
+	counted int
 	// streams gets the number of opened event streams.
 	streams int
 	stream  chan uint64
@@ -188,12 +190,16 @@ func (world *world) Failed(task string, _ error) {
 	world.with(func() { world.failed = append(world.failed, task) })
 }
 
-// wait advances the fake time and returns the number of new syncs.
+// wait advances the fake time and returns the number of syncs since the
+// last wait. A hint can start a sync before wait is called. The lock lets
+// a test read the fields of world without it, between two waits.
 func (world *world) wait(delay time.Duration) int {
-	before := world.count()
+	world.with(func() {})
 	time.Sleep(delay)
 	synctest.Wait()
-	return world.count() - before
+	before := world.counted
+	world.counted = world.count()
+	return world.counted - before
 }
 
 // send fails if there is no event stream that takes the value.
