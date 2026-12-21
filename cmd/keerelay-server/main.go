@@ -92,22 +92,34 @@ func serve(path string, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go cleanupLoop(ctx, service, conf.Retention.CleanupInterval, logger)
-	go shutdownOnDone(ctx, server, logger)
 	if conf.plainOnNetwork() {
 		logger.Warn("plain HTTP on a network address: tokens and data are not encrypted",
 			slog.String("listen", conf.listenAddress()))
 	}
 	logger.Info("server started", slog.String("listen", conf.listenAddress()),
 		slog.Bool("tls", conf.TLS.CertFile != ""), slog.Int("revisions", len(service.Revisions())))
-	if conf.TLS.CertFile != "" {
-		err = server.ListenAndServeTLS(conf.TLS.CertFile, conf.TLS.KeyFile)
-	} else {
-		err = server.ListenAndServe()
+	return listen(ctx, server, logger, func() error {
+		if conf.TLS.CertFile != "" {
+			return server.ListenAndServeTLS(conf.TLS.CertFile, conf.TLS.KeyFile)
+		}
+		return server.ListenAndServe()
+	})
+}
+
+// listen runs start until ctx ends. Then it waits for open requests,
+// because start returns at the beginning of the shutdown.
+func listen(ctx context.Context, server *http.Server, logger *slog.Logger, start func() error) error {
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		shutdownOnDone(ctx, server, logger)
+	}()
+	err := start()
+	if !errors.Is(err, http.ErrServerClosed) {
+		return err
 	}
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
+	<-stopped
+	return nil
 }
 
 // parts are the service and the adapters of a running server.
