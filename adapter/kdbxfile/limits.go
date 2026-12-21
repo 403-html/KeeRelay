@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"slices"
 
 	gkp "github.com/tobischo/gokeepasslib/v3"
 
@@ -68,10 +69,37 @@ func checkKDF(value []byte, total *cost) error {
 		if err != nil {
 			return err
 		}
+		if err := checkSupported(string(name), content); err != nil {
+			return err
+		}
 		settings[string(name)] = max(settings[string(name)], number(content))
 	}
 	total.add(settings)
 	return checkSettings(settings)
+}
+
+// argon2Version is Argon2 1.3. KeePass, KeePassXC and KeeWeb write it.
+const argon2Version = 0x13
+
+// functions are the key derivations of KeePass, KeePassXC and KeeWeb.
+var functions = [][]byte{gkp.KdfArgon2, gkp.KdfArgon2id, gkp.KdfAES3, gkp.KdfAES4}
+
+// checkSupported refuses a setting that the library does not have. With
+// the check after the password, the user would search for a wrong one.
+func checkSupported(name string, value []byte) error {
+	good := true
+	switch name {
+	case "$UUID":
+		good = slices.ContainsFunc(functions, func(id []byte) bool { return bytes.Equal(id, value) })
+	case "V":
+		good = number(value) == argon2Version
+	case "K", "A":
+		good = len(value) == 0
+	}
+	if !good {
+		return corrupt("its key derivation is not supported. Use Argon2d, Argon2id or AES-KDF")
+	}
+	return nil
 }
 
 func checkSettings(settings map[string]uint64) error {
