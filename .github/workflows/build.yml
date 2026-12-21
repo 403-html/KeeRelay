@@ -56,15 +56,26 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      # Runs can end out of order. Only the head of main moves "edge".
+      - name: select the tags
+        id: tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image=ghcr.io/403-html/keerelay-server
+          tags="${image}:sha-${GITHUB_SHA}"
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq '.sha')
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            tags="${tags},${image}:edge"
+          fi
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
       # Other branches only build the image, to test the Dockerfile.
       - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: ${{ github.ref_name == 'main' }}
-          tags: |
-            ghcr.io/403-html/keerelay-server:edge
-            ghcr.io/403-html/keerelay-server:sha-${{ github.sha }}
+          tags: ${{ steps.tags.outputs.tags }}
 
   edge:
     if: github.ref_name == 'main'
@@ -84,6 +95,12 @@ jobs:
           merge-multiple: true
       - name: update the edge prerelease
         run: |
+          # Runs can end out of order. Only the head of main moves the tag.
+          head=$(gh api "repos/${GH_REPO}/commits/main" --jq '.sha')
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main is at ${head}. The run for that commit updates edge."
+            exit 0
+          fi
           # Read the old commit of the tag before the tag moves.
           old=$(gh api "repos/${GH_REPO}/git/refs/tags/edge" --jq '.object.sha' 2>/dev/null || true)
           notes="${RUNNER_TEMP}/notes.md"
