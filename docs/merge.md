@@ -37,14 +37,34 @@ go run ./cmd/keerelay-merge ... -resolve <uuid>=remote -resolve meta=local
 
 gokeepasslib is the most used Go KDBX library. It is MIT licensed and has
 active releases (v3.7.1, October 2026). It reads and writes KDBX 3.1, 4.0
-and 4.1. It supports AES, ChaCha20 and Twofish, AES-KDF and Argon2, key
-files, protected values and attachments. Its tests use files from KeePass.
+and 4.1. It supports key files, protected values and attachments. Its
+tests use files from KeePass.
 
-It has one gap: it drops XML elements that it does not model. Against
+It has a gap: it drops XML elements that it does not model. Against
 the KDBX 4.1 schema, only `MasterKeyChangeForceOnce` is missing.
 KeeRelay uses a patched copy that adds this field. KeePass and KeePassXC
 also drop unknown elements, so KeeRelay does not keep them.
 See `third_party/PATCHES.md`.
+
+### Encryption settings
+
+KeeRelay opens each combination that KeePass 2, KeePassXC and KeeWeb can
+write. A merge keeps the settings of the local database.
+
+| Setting | KeePass 2 | KeePassXC | KeeWeb | KeeRelay |
+| --- | --- | --- | --- | --- |
+| AES-KDF, both IDs | Yes, one ID | Yes | Yes, one ID | Yes |
+| Argon2d | Yes | Yes | Yes | Yes |
+| Argon2id | Yes | Yes | Yes | Yes |
+| AES-256 | Yes | Yes | Yes | Yes |
+| ChaCha20 | Yes | Yes | Yes | Yes |
+| Twofish | With a plugin | Yes | No | Yes |
+
+KeeRelay refuses a file with other settings and tells you that they are
+not supported. Examples are Argon2 1.0, an Argon2 secret key and a key
+derivation of a KeePass plugin. The three programs write only Argon2 1.3
+and no secret key. KeeRelay also has limits for the work and the memory
+of the key derivation, for example 2 GiB of memory.
 
 ## Merge rules
 

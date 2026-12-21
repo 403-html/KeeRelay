@@ -2,6 +2,7 @@ bin/
 dist/
 *.kdbx
 !third_party/**/*.kdbx
+!adapter/kdbxfile/testdata/*.kdbx
 merge-report.json
 third_party/gokeepasslib/tests/new.kdbx
 third_party/gokeepasslib/tests/*/tmp.kdbx

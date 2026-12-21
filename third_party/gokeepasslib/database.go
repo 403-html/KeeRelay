@@ -10,6 +10,10 @@ var ErrInvalidDatabaseOrCredentials = errors.New(
 	"Cannot read database: Either credentials are invalid or the database file is corrupted",
 )
 
+// ErrUnsupportedKdf is returned if the header of a Kdbx v4 database asks for a
+// key derivation function or for a setting of it that is not implemented
+var ErrUnsupportedKdf = errors.New("unsupported key derivation function")
+
 // ErrCorruptedDatabase is returned when the database file is truncated or
 // corrupted, e.g. a content block is incomplete or its hash is mismatching.
 var ErrCorruptedDatabase = errors.New(

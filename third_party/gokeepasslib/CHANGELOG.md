@@ -2,6 +2,13 @@
 
 * Add `MasterKeyChangeForceOnce` to `MetaData`, so the KDBX 4.1 element is no
   longer dropped when a database is decoded and encoded again
+* Support Argon2id as key derivation function, with `KdfArgon2id`
+    - An unknown function, an argon2 version other than 1.3, an argon2 secret key
+      and argon2 associated data return `ErrUnsupportedKdf`. The function was
+      replaced by AES before and the others were ignored, which looked like a
+      wrong password
+    - Argon2 iterations and parallelism which are too large are rejected instead
+      of truncated
 * Encode KDBX v4 times with a year outside of 0 to 9999, which were decoded
   but could not be encoded again
     - A KDBX v3.1 time whose year in UTC is outside of this range is rejected
