@@ -80,6 +80,9 @@ func (run *syncRun) replaceWithRemote(src sources, remote replica.Synced, data [
 	if err := run.service.Files.Replace(run.replacement(src, data)); err != nil {
 		return err
 	}
+	if err := run.written(src.data, data); err != nil {
+		return err
+	}
 	run.state.Received = remote.SHA256
 	if run.unchecked() {
 		run.state = run.state.Count(run.service.Now())

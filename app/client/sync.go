@@ -166,6 +166,8 @@ type syncRun struct {
 	opts    Options
 	state   replica.State
 	result  Result
+	// ancestor replaces the common ancestor in a merge, see checkStale.
+	ancestor []byte
 }
 
 // sources are the two databases of a step. The data of the latest
@@ -190,10 +192,7 @@ func (run *syncRun) step(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	run.dropOldConflict(src)
-	if err := run.checkOldData(operation, src.latest); err != nil {
-		return false, err
-	}
-	if err := run.checkIdle(operation); err != nil {
+	if operation, err = run.check(operation, src); err != nil {
 		return false, err
 	}
 	switch operation {
@@ -207,6 +206,18 @@ func (run *syncRun) step(ctx context.Context) (bool, error) {
 		return run.merge(ctx, src)
 	}
 	return true, nil
+}
+
+// check runs the checks before an operation. It can change the operation.
+func (run *syncRun) check(operation replica.Operation, src sources) (replica.Operation, error) {
+	if err := run.checkOldData(operation, src.latest); err != nil {
+		return "", err
+	}
+	operation, err := run.checkStale(operation, src)
+	if err != nil {
+		return "", err
+	}
+	return operation, run.checkIdle(operation)
 }
 
 func (run *syncRun) read(ctx context.Context) (sources, error) {

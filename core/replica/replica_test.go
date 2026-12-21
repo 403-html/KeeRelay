@@ -78,12 +78,14 @@ func TestSnapshots(t *testing.T) {
 	state.Uploading = "sent"
 	state.Merging = &replica.Merging{Remote: replica.Synced{SHA256: "merging"}}
 	state.Conflict = &replica.Conflict{Remote: replica.Synced{SHA256: "conflict"}}
+	state.Written = &replica.Written{Old: "old", New: "written"}
 	got := slices.Sorted(maps.Keys(state.Snapshots()))
-	if !slices.Equal(got, []string{"base", "conflict", "merging", "sent"}) {
+	if !slices.Equal(got, []string{"base", "conflict", "merging", "old", "sent", "written"}) {
 		t.Fatalf("snapshots %v", got)
 	}
+	// The record of the last replacement stays after the advance.
 	state = state.Advance(replica.Synced{SHA256: "new"})
-	if got := slices.Collect(maps.Keys(state.Snapshots())); !slices.Equal(got, []string{"new"}) {
+	if got := slices.Sorted(maps.Keys(state.Snapshots())); !slices.Equal(got, []string{"new", "old", "written"}) {
 		t.Fatalf("snapshots %v after the advance", got)
 	}
 }

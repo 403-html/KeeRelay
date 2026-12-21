@@ -201,6 +201,9 @@ func TestDaemonSyncsBothWays(t *testing.T) {
 	travel.want(travel.run(exitOK, "status"), "Daemon:   offline", "Changed:  yes")
 	travel.network.set(false)
 	travel.run(exitOK, "resume")
+	// After a download, only the password shows that the edit is not stale.
+	travel.wait(status.Locked, always)
+	travel.run(exitOK, "unlock")
 	home.wait(status.Synced, home.revision(3))
 	if got := home.secret(); got != "third-pass" {
 		t.Fatalf("password %q", got)

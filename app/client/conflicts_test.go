@@ -202,7 +202,7 @@ func TestKeptGroup(t *testing.T) {
 	})
 	home.sync()
 	travel.sync()
-	travel.edit(func(root *gkp.Group) { root.Groups = nil })
+	travel.deleteGroups()
 	travel.sync()
 	home.edit(func(root *gkp.Group) { add("jira")(&root.Groups[0]) })
 	result := home.sync()

@@ -90,7 +90,7 @@ the last sync. After a failure, events do not make the wait shorter.
 | `offline` | The server is not available. Continue to work on the local file. | Nothing. |
 | `waiting` | Another program uses the file. | Close the database in the KeePass app. |
 | `away` | The database file is not there, for example on a drive that is not connected. The daemon never makes the file again. | Connect the drive. To download the file again, run `keerelay init`. |
-| `locked` | A merge needs the master password. | Run `keerelay unlock`. |
+| `locked` | A merge or a [check of a local change](#password-managers) needs the master password. | Run `keerelay unlock` or `keerelay sync`. |
 | `conflict` | Both sides changed the same data. | Select a version. See [client.md](client.md#resolve-conflicts). |
 | `paused` | You stopped the automatic sync. | Run `keerelay resume`. |
 | `error` | The sync failed, or an [extra check](#extra-checks) stopped it. | Read the reason. |
@@ -111,8 +111,9 @@ starts the daemon of the new copy at once.
 
 ## Master password
 
-An upload and a download need no password. Only a merge does. The daemon
-never stores the password on the disk.
+A download needs no password. A merge needs it. An upload after a
+download or a merge also needs it, see [Password managers](#password-managers).
+The daemon never stores the password on the disk.
 
 1. Run `keerelay unlock`. The daemon checks the password with your
    database and keeps it in memory.
@@ -138,10 +139,22 @@ has the password. Do these steps:
 
 **Caution:** Let your KeePass app load the database again when the file
 changes. An app that does not do this can save old data over a downloaded
-revision. The daemon cannot see this, also not with the password. It then
-uploads the old data as your change. Before the upload, it puts the
-downloaded version into `backups`, with `-received` in the name. The server
-also has that revision until its cleanup.
+revision.
+
+The sync keeps a record of each replacement of the local file. It keeps
+the data before and after the replacement. Before the next upload, it
+compares each entry and each group of the local file with both versions:
+
+- The local file has the old version of an item that the sync changed.
+  Then an app saved old data. The sync merges it with the old data as the
+  common ancestor. Your edit and the downloaded changes both stay.
+- Otherwise, the app loaded the new data. The sync uploads the file.
+- An app deletes an item with a deletion record or into the recycle bin.
+  An app without these makes a deleted item look like old data. Then the
+  item comes back after the merge.
+
+The check needs the master password. Without it, the status is `locked`
+and the daemon does not upload. Run `keerelay unlock` or `keerelay sync`.
 
 - KeePassXC: keep "Automatically reload the database when modified
   externally" on.

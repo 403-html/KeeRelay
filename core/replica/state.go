@@ -51,6 +51,15 @@ type State struct {
 	Replaced []time.Time `json:"replaced,omitempty"`
 	// Stopped means that there were too many unchecked downloads.
 	Stopped bool `json:"stopped,omitempty"`
+	// Written is the last replacement of the local file by a sync.
+	Written *Written `json:"written,omitempty"`
+}
+
+// Written records a replacement of the local file. An app that did not
+// reload the file can save the old data again.
+type Written struct {
+	Old string `json:"old"`
+	New string `json:"new"`
 }
 
 // Merging records a merge before it replaces the local database.
@@ -67,6 +76,9 @@ func (state State) Snapshots() map[string]bool {
 	}
 	if state.Conflict != nil {
 		needed[state.Conflict.Remote.SHA256] = true
+	}
+	if state.Written != nil {
+		needed[state.Written.Old], needed[state.Written.New] = true, true
 	}
 	delete(needed, "")
 	return needed
