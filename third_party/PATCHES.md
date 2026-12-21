@@ -10,6 +10,8 @@
 
 KeeRelay must keep all KDBX 4.1 data in a database. Upstream does not
 model `MasterKeyChangeForceOnce`, so a decode and an encode drop it.
+Upstream also reads a KDBX 4 date after the year 9999, but cannot write
+it.
 
 ### What the patch changes
 
@@ -17,7 +19,9 @@ model `MasterKeyChangeForceOnce`, so a decode and an encode drop it.
    a `*w.BoolWrapper` with `omitempty`. A file without the element stays
    without it.
 2. `meta_data_test.go`: a test decodes and encodes the field.
-3. `CHANGELOG.md`: an entry for the field.
+3. `wrappers/time.go`: a KDBX 4 date can have any year. A KDBX 3.1 date
+   that has no valid year in UTC is an error at the decode.
+4. `CHANGELOG.md`: an entry for each change.
 
 Elements that the library does not model are still dropped. KeePass and
 KeePassXC also drop them.

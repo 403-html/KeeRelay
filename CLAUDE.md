@@ -69,8 +69,9 @@ replies.
   - `golangci-lint` (`.golangci.yml`): gofmt, errcheck, staticcheck,
     revive, mnd (magic numbers), depguard (architecture) and
     complexity limits.
-  - `tools/conventions`: comment size, name length, license headers and
-    loops that can grow without end.
+  - `tools/conventions`: comment size, name length, license headers,
+    loops that can grow without end and GitHub Actions without a commit
+    SHA.
   - `go test -race` for the project and for `third_party/gokeepasslib`.
 - `make mutation` runs mutation tests with `gremlins` on `core/merge`,
   `core/vault`, `core/retention`, `core/replica`, `core/status`,

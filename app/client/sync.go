@@ -63,7 +63,7 @@ func (service Service) Sync(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	run := &syncRun{service: service, opts: opts, state: state}
+	run := &syncRun{service: service, opts: opts, state: state, opened: newOpened(service.Databases)}
 	if err := run.checkPath(); err != nil {
 		return Result{}, err
 	}
@@ -120,7 +120,7 @@ func (run *syncRun) checkPath() error {
 	if err != nil {
 		return err
 	}
-	if err := run.service.checkSame(run.state, data); err != nil {
+	if err := run.checkSame(data); err != nil {
 		return err
 	}
 	run.state.Database = run.service.Database
@@ -129,12 +129,12 @@ func (run *syncRun) checkPath() error {
 
 // checkSame makes sure that a file at a new path is the linked database.
 // For a changed file, it must decrypt the file and the common ancestor.
-func (service Service) checkSame(state replica.State, data []byte) error {
-	last := state.Last()
+func (run *syncRun) checkSame(data []byte) error {
+	service, last := run.service, run.state.Last()
 	if last == "" || vault.Sum(data) == last {
 		return nil
 	}
-	if service.otherFile(state) {
+	if service.otherFile(run.state) {
 		return replica.ErrOtherFile
 	}
 	old, err := service.States.Snapshot(last)
@@ -144,7 +144,7 @@ func (service Service) checkSame(state replica.State, data []byte) error {
 	if err := service.Databases.Check(data); err != nil {
 		return err
 	}
-	err = service.checkRelated("database at the new path", data, "database of the last sync", old)
+	err = run.opened.checkRelated("database at the new path", data, "database of the last sync", old)
 	if errors.Is(err, replica.ErrUnrelated) {
 		return replica.ErrOtherFile
 	}
@@ -163,6 +163,7 @@ func (opts Options) retryable(err error) bool {
 // syncRun is the state of one sync.
 type syncRun struct {
 	service Service
+	opened  opened
 	opts    Options
 	state   replica.State
 	result  Result

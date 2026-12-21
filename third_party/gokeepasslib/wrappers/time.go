@@ -60,13 +60,13 @@ func Now(options ...TimeOption) TimeWrapper {
 // from the time date and encode it with base64
 func (tw TimeWrapper) MarshalText() ([]byte, error) {
 	t := tw.Time.In(time.UTC)
-	if y := t.Year(); y < 0 || y >= 10000 {
-		return nil, ErrYearOutsideOfRange
-	}
 
 	var ret []byte
 	if tw.Formatted {
 		// Kdbx v3.1
+		if !validYear(t) {
+			return nil, ErrYearOutsideOfRange
+		}
 		b := make([]byte, 0, len(time.RFC3339))
 		ret = t.AppendFormat(b, time.RFC3339)
 	} else {
@@ -106,6 +106,8 @@ func (tw *TimeWrapper) UnmarshalText(data []byte) error {
 		// Count since year 1
 		t = time.Unix(zeroUnixOffset+buf, 0)
 		formatted = false
+	} else if !validYear(t.UTC()) {
+		return ErrYearOutsideOfRange
 	} else {
 		formatted = true
 	}
@@ -114,6 +116,12 @@ func (tw *TimeWrapper) UnmarshalText(data []byte) error {
 		Time:      t,
 	}
 	return nil
+}
+
+// validYear reports whether RFC3339 can represent the year of t. The count of
+// seconds in Kdbx v4 has no such limit
+func validYear(t time.Time) bool {
+	return t.Year() >= 0 && t.Year() < 10000
 }
 
 func (tw TimeWrapper) String() string {

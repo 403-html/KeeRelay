@@ -4,6 +4,8 @@ services:
     image: ghcr.io/403-html/keerelay-server:edge
     # To build the image from this repository, use "build: .." instead.
     restart: unless-stopped
+    # The server waits 15 s for open transfers when it stops.
+    stop_grace_period: 20s
     ports:
       - "8443:8443"
     volumes:

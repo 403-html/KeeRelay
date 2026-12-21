@@ -211,3 +211,26 @@ func TestTimeWrapperUnmarshalText(t *testing.T) {
 		})
 	}
 }
+
+func TestTimeWrapperKdbx4FarYear(t *testing.T) {
+	for _, year := range []int{-5, 10001, 200000} {
+		want := TimeWrapper{Time: time.Date(year, time.June, 10, 6, 34, 12, 0, time.UTC)}
+		data, err := want.MarshalText()
+		if err != nil {
+			t.Fatalf("year %d: %v", year, err)
+		}
+		var got TimeWrapper
+		if err := got.UnmarshalText(data); err != nil || !got.Time.Equal(want.Time) {
+			t.Errorf("year %d: got %v, %v", year, got.Time, err)
+		}
+	}
+}
+
+func TestTimeWrapperRejectsYearOutsideOfRangeInUTC(t *testing.T) {
+	for _, value := range []string{"9999-12-31T23:59:59-10:00", "0000-01-01T00:00:00+10:00"} {
+		var got TimeWrapper
+		if err := got.UnmarshalText([]byte(value)); err != ErrYearOutsideOfRange {
+			t.Errorf("%s: error %v", value, err)
+		}
+	}
+}

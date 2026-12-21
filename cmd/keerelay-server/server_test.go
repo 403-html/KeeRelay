@@ -310,7 +310,8 @@ func TestFailedLoginsAreLimited(t *testing.T) {
 	if blocked.Header().Get("Retry-After") != "60" {
 		t.Fatalf("Retry-After = %q", blocked.Header().Get("Retry-After"))
 	}
-	server.want(call{method: "GET", path: "/v1/vault", token: laptop}, http.StatusTooManyRequests)
+	server.want(call{method: "GET", path: "/v1/vault", token: laptop}, http.StatusNotFound)
+	server.want(bad, http.StatusTooManyRequests)
 	server.want(call{method: "POST", path: "/v1/devices", token: server.code(), body: `{"name":"x"}`}, http.StatusTooManyRequests)
 }
 

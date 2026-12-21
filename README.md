@@ -84,7 +84,15 @@ a tested release.
 
 1. Download the archive for your system from the
    [edge prerelease](https://github.com/403-html/keerelay/releases/tag/edge).
-2. Unpack it into a folder that stays, for example `~/Apps/keerelay`.
+2. Optional: check that GitHub built the archive from this repository.
+   You need the [GitHub CLI](https://cli.github.com). `SHA256SUMS` in the
+   prerelease has the checksums.
+
+   ```sh
+   gh attestation verify <archive> -R 403-html/keerelay
+   ```
+
+3. Unpack it into a folder that stays, for example `~/Apps/keerelay`.
 
 **On Linux,** you can install both programs in `~/.local/bin`. You do not
 need `sudo`.

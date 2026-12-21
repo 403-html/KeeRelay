@@ -61,8 +61,37 @@ func TestDelete(t *testing.T) {
 	if revs, _ := store.List(); len(revs) != 1 {
 		t.Fatalf("List() after Delete() = %+v", revs)
 	}
+	if err := store.Delete(1); err != nil {
+		t.Fatalf("second Delete() error = %v", err)
+	}
+}
+
+// TestDeleteWithAMissingFile deletes what is left of a revision.
+func TestDeleteWithAMissingFile(t *testing.T) {
+	for _, ext := range []string{metaExt, blobExt} {
+		store := newStore(t)
+		if err := store.Write(revision(1), []byte("data")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(store.path(1, ext)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Delete(1); err != nil {
+			t.Fatalf("Delete() without %s: %v", ext, err)
+		}
+		if left, _ := os.ReadDir(store.dir()); len(left) != 0 {
+			t.Errorf("%d files are left without %s", len(left), ext)
+		}
+	}
+}
+
+func TestDeleteReportsOtherErrors(t *testing.T) {
+	store := newStore(t)
+	if err := os.MkdirAll(filepath.Join(store.path(1, metaExt), "file"), dirMode); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Delete(1); err == nil {
-		t.Fatal("Delete() of a missing revision did not fail")
+		t.Fatal("Delete() of a directory with a file did not fail")
 	}
 }
 

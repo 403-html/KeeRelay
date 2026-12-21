@@ -14,16 +14,16 @@ import (
 // deviceHandler handles a request of an authenticated device.
 type deviceHandler func(http.ResponseWriter, *http.Request, vault.Device)
 
-// device lets only a request with an active device token through.
+// device lets only a request with an active device token through. A good
+// token always works, also if the client address has failed logins.
 func (api *API) device(next deviceHandler) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		info := infoOf(request)
-		if api.refuse(writer, request) {
-			return
-		}
 		device, err := api.config.Vault.Authenticate(bearer(request))
 		if err != nil {
-			api.failLogin(writer, request, err)
+			if !api.refuse(writer, request) {
+				api.failLogin(writer, request, err)
+			}
 			return
 		}
 		info.device = device.DeviceID
