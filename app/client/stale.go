@@ -69,7 +69,7 @@ func (run *syncRun) isStale(old []byte, newSHA string, local []byte) (bool, erro
 		{"database before the last sync", old, &dbs.base},
 		{"database of the last sync", data, &dbs.remote},
 	} {
-		if *item.dbs, err = run.service.Databases.Open(item.label, item.data); err != nil {
+		if *item.dbs, err = run.opened.open(item.label, item.data); err != nil {
 			return false, fmt.Errorf("%s: %w", item.label, err)
 		}
 	}

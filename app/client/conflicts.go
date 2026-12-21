@@ -36,7 +36,7 @@ func (service Service) ShowConflicts(show func(items []merge.Comparison) error) 
 	if err != nil {
 		return err
 	}
-	dbs, err := service.open(data, base, remote, state.Base, state.Conflict.Remote)
+	dbs, err := newOpened(service.Databases).versions(data, base, remote, state.Base, state.Conflict.Remote)
 	if err != nil {
 		return err
 	}

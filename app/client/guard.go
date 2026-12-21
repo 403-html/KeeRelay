@@ -29,7 +29,7 @@ func (run *syncRun) guardUpload(ctx context.Context, src sources) error {
 		return err
 	}
 	if run.service.Databases.Unlocked() {
-		return run.service.checkRelated("local database", src.data, "database of the last sync", old)
+		return run.opened.checkRelated("local database", src.data, "database of the last sync", old)
 	}
 	if len(src.data)*maxShrink < len(old) {
 		return replica.ErrSmaller
@@ -73,7 +73,7 @@ func (run *syncRun) allow() error {
 func (run *syncRun) replaceWithRemote(src sources, remote replica.Synced, data []byte) error {
 	if run.opts.Background && run.service.Databases.Unlocked() {
 		label := fmt.Sprintf("remote revision %d", remote.Revision)
-		if err := run.service.checkRelated(label, data, "local database", src.data); err != nil {
+		if err := run.opened.checkRelated(label, data, "local database", src.data); err != nil {
 			return err
 		}
 	}
@@ -117,12 +117,12 @@ func (run *syncRun) replacement(src sources, data []byte) replica.Replacement {
 
 // checkRelated decrypts two databases. It returns replica.ErrUnrelated if
 // they are not copies of one database.
-func (service Service) checkRelated(newLabel string, newData []byte, oldLabel string, oldData []byte) error {
-	newer, err := service.Databases.Open(newLabel, newData)
+func (cache opened) checkRelated(newLabel string, newData []byte, oldLabel string, oldData []byte) error {
+	newer, err := cache.open(newLabel, newData)
 	if err != nil {
 		return err
 	}
-	older, err := service.Databases.Open(oldLabel, oldData)
+	older, err := cache.open(oldLabel, oldData)
 	if err != nil {
 		return err
 	}

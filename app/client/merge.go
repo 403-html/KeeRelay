@@ -36,7 +36,7 @@ func (run *syncRun) merge(ctx context.Context, src sources) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	dbs, err := run.service.open(src.data, baseData, remoteData, run.state.Base, remote)
+	dbs, err := run.opened.versions(src.data, baseData, remoteData, run.state.Base, remote)
 	if err != nil {
 		return false, err
 	}
@@ -157,9 +157,9 @@ func (service Service) baseData(ctx context.Context, state replica.State) ([]byt
 	return data, err
 }
 
-// open decrypts the three databases. The local database comes first,
+// versions decrypts the three databases. The local database comes first,
 // because the user knows its password.
-func (service Service) open(localData, baseData, remoteData []byte, base, remote replica.Synced) (versions, error) {
+func (cache opened) versions(localData, baseData, remoteData []byte, base, remote replica.Synced) (versions, error) {
 	var dbs versions
 	for _, item := range []struct {
 		label  string
@@ -170,7 +170,7 @@ func (service Service) open(localData, baseData, remoteData []byte, base, remote
 		{fmt.Sprintf("remote revision %d", remote.Revision), remoteData, &dbs.remote},
 		{fmt.Sprintf("common ancestor, revision %d", base.Revision), baseData, &dbs.base},
 	} {
-		db, err := service.Databases.Open(item.label, item.data)
+		db, err := cache.open(item.label, item.data)
 		if err != nil {
 			return dbs, fmt.Errorf("%s: %w", item.label, err)
 		}
