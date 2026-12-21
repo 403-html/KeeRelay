@@ -1,21 +1,16 @@
 # Run the KeeRelay server with Docker Compose. See docs/server.md.
 services:
   keerelay:
-    build: ..
-    image: keerelay-server
+    image: ghcr.io/403-html/keerelay-server:edge
+    # To build the image from this repository, use "build: .." instead.
     restart: unless-stopped
     ports:
       - "8443:8443"
     volumes:
       - keerelay-data:/data
       - ./keerelay.yaml:/etc/keerelay/keerelay.yaml:ro
-      - ./certs:/certs:ro
-    healthcheck:
-      test: ["CMD", "/keerelay-server", "health", "-insecure",
-             "-url", "https://127.0.0.1:8443/healthz"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+      # For a certificate of a public CA. See tls in keerelay.yaml.
+      # - ./certs:/certs:ro
 
 volumes:
   keerelay-data:

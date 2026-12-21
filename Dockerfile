@@ -1,23 +1,31 @@
 # syntax=docker/dockerfile:1
-# Build the sync server. The image has the server binary only.
+# Build the sync server. The image has the server binary and its settings.
 
 # Dependabot updates the pinned digests.
-FROM golang:1.26@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS build
+# The build runs on the CPU of the host and makes the binary for the image.
+FROM --platform=$BUILDPLATFORM golang:1.26@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY third_party/ third_party/
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" \
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" \
     -o /out/keerelay-server ./cmd/keerelay-server \
  && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+LABEL org.opencontainers.image.source=https://github.com/403-html/keerelay \
+      org.opencontainers.image.description="KeeRelay sync server" \
+      org.opencontainers.image.licenses=AGPL-3.0-or-later
 COPY --from=build /out/keerelay-server /keerelay-server
+COPY deploy/keerelay.yaml /etc/keerelay/keerelay.yaml
 # A new named volume takes the owner of this directory.
 COPY --from=build --chown=65532:65532 /out/data /data
 ENV KEERELAY_CONFIG=/etc/keerelay/keerelay.yaml
 VOLUME /data
 EXPOSE 8443
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 CMD ["/keerelay-server", "health", \
+    "-insecure", "-url", "https://127.0.0.1:8443/healthz"]
 USER 65532:65532
 ENTRYPOINT ["/keerelay-server"]

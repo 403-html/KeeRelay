@@ -46,6 +46,9 @@ func run(args []string, out io.Writer) int {
 	if len(args) > 0 && args[0] == "health" {
 		return health(args[1:], http.DefaultTransport)
 	}
+	if len(args) > 0 && args[0] == "cert" {
+		return runCert(args[1:], out, os.Getenv, time.Now())
+	}
 	if len(args) > 0 {
 		if _, ok := controlCommands[args[0]]; ok {
 			return control(args[0], args[1:], out, os.Getenv)
@@ -68,6 +71,10 @@ func serve(path string, logger *slog.Logger) error {
 	conf, err := loadConfig(path)
 	if err != nil {
 		return err
+	}
+	if conf.TLS.CertFile != "" && !exists(conf.TLS.CertFile) {
+		return fmt.Errorf("there is no certificate at %s. Run \"keerelay-server cert -host <name>\", "+
+			"or set tls.cert_file to your certificate", conf.TLS.CertFile)
 	}
 	parts, err := newParts(conf, logger)
 	if err != nil {
