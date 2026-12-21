@@ -86,6 +86,26 @@ a tested release.
    [edge prerelease](https://github.com/403-html/keerelay/releases/tag/edge).
 2. Unpack it into a folder that stays, for example `~/Apps/keerelay`.
 
+**On Linux,** you can install both programs in `~/.local/bin`. You do not
+need `sudo`.
+
+1. In the unpacked folder, run:
+
+   ```sh
+   mkdir -p ~/.local/bin
+   install -m 755 keerelay keerelay-ui ~/.local/bin/
+   ```
+
+2. Run `command -v keerelay`. If it shows no path, add the directory to
+   your `PATH`. For Bash, run:
+
+   ```sh
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+   source ~/.bashrc
+   ```
+
+3. Start the tray icon and the daemon with `keerelay tray -daemon`.
+
 <details>
 <summary>Build the programs yourself</summary>
 
@@ -130,7 +150,10 @@ client is not tested on macOS and Windows yet.
 <details>
 <summary>Connect a device in a terminal</summary>
 
-To start only the tray icon from a terminal, run `./keerelay tray -daemon`.
+If `keerelay` is in your `PATH`, leave out the `./` in these commands.
+
+To start the tray icon and the daemon from a terminal, run
+`./keerelay tray -daemon`.
 To connect without the tray, run:
 
 ```sh
