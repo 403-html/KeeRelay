@@ -2,6 +2,10 @@
 
 * Add `MasterKeyChangeForceOnce` to `MetaData`, so the KDBX 4.1 element is no
   longer dropped when a database is decoded and encoded again
+* Encode KDBX v4 times with a year outside of 0 to 9999, which were decoded
+  but could not be encoded again
+    - A KDBX v3.1 time whose year in UTC is outside of this range is rejected
+      when decoding
 
 ### v3.7.1
 
