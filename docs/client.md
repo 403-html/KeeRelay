@@ -61,6 +61,14 @@ ca_file: ca.pem          # optional, for a private CA
 The client always validates the TLS certificate. No setting turns this
 off.
 
+`keerelay init -server` also takes the setup string of
+`keerelay-server code`. Then `init` does not ask for the code. Before it
+sends the code, it compares the certificate of the server with the hash
+in the setup string. If the system does not trust the certificate, the
+client saves it as `server.pem` next to `config.yaml`, and sets
+`ca_file` to it. If you make a new certificate for the server, run
+`init` again with a new setup string.
+
 ## Sync
 
 Run `keerelay sync`. The client compares the local file, the latest

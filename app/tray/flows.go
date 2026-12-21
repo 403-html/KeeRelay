@@ -12,6 +12,7 @@ import (
 
 	"github.com/403-html/keerelay/core/merge"
 	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/setup"
 	"github.com/403-html/keerelay/core/status"
 	"github.com/403-html/keerelay/core/tray"
 	"github.com/403-html/keerelay/core/vault"
@@ -295,13 +296,14 @@ func (service *Service) connectTo(ctx context.Context, server, database string) 
 		if err != nil {
 			return err
 		}
-		server = cmp.Or(strings.TrimRight(strings.TrimSpace(form.Server), "/"), server)
+		typed := readForm(form, server)
+		server = typed.Server
 		if health.Database == "" && database == "" {
 			if database, err = service.selectDatabase(ctx); err != nil {
 				return err
 			}
 		}
-		err = service.link(ctx, server, database, strings.TrimSpace(form.Code))
+		err = service.link(ctx, setup.Link{Server: server, Database: database, Code: typed.Code, Hash: typed.Hash})
 		switch {
 		case errors.Is(err, replica.ErrNoToken):
 			hint = "The server needs a code for this device."
@@ -315,37 +317,69 @@ func (service *Service) connectTo(ctx context.Context, server, database string) 
 	}
 }
 
-func connectText(server string) string {
-	text := "Type the server address, for example https://keerelay.example:8443."
-	if server != "" {
-		text = "Current server: " + server + ". An empty address keeps this server."
+// readForm reads a setup string, or else an address and a code. An empty
+// address keeps the current server.
+func readForm(form tray.Connection, server string) setup.String {
+	if typed, ok := setup.Parse(form.Server); ok {
+		return typed
 	}
-	return text + " To get a code, run \"keerelay-server code\" on the server."
+	address := strings.TrimRight(strings.TrimSpace(form.Server), "/")
+	return setup.String{Server: cmp.Or(address, server), Code: strings.TrimSpace(form.Code)}
+}
+
+func connectText(server string) string {
+	text := "Paste the setup string of \"keerelay-server code\" on the server. Or type the server address and the code."
+	if server != "" {
+		text = "Current server: " + server + ". An empty address keeps this server. " +
+			"To get a code, run \"keerelay-server code\" on the server."
+	}
+	return text
 }
 
 // link connects the device. It sends the code only if it is necessary.
-// If the system does not trust the certificate, it asks for its file.
-func (service *Service) link(ctx context.Context, server, database, code string) error {
-	connect := func(code, caFile string) error {
-		return service.unlocked(ctx, func() error {
-			return service.config.Daemon.Connect(ctx, server, database, code, caFile)
-		})
+// If the system does not trust the certificate, it asks the user.
+func (service *Service) link(ctx context.Context, link setup.Link) error {
+	connect := func(link setup.Link) error {
+		return service.unlocked(ctx, func() error { return service.config.Daemon.Connect(ctx, link) })
 	}
-	err := connect("", "")
+	code := link.Code
+	link.Code = ""
+	err := connect(link)
 	if errors.Is(err, replica.ErrNoToken) && code != "" {
-		err = connect(code, "")
+		link.Code = code
+		err = connect(link)
 	}
 	if errors.Is(err, replica.ErrCertificate) {
-		caFile, fileErr := service.config.Dialogs.File(ctx, "Certificate of the server, for example cert.pem", false)
-		if fileErr != nil {
-			return fileErr
+		link.Code = code
+		if link, err = service.trust(ctx, link, err); err != nil {
+			return err
 		}
-		err = connect(code, caFile)
+		err = connect(link)
 	}
 	if err == nil {
 		service.refreshHealth(ctx)
 	}
 	return err
+}
+
+// trust asks the user to compare the hash of a certificate that the system
+// does not trust. The user can also select the file of the certificate.
+func (service *Service) trust(ctx context.Context, link setup.Link, err error) (setup.Link, error) {
+	var untrusted setup.Untrusted
+	if errors.As(err, &untrusted) {
+		same, err := service.config.Dialogs.Ask(ctx, tray.Question{
+			Title: "Certificate", First: "It is the same", Second: "Select the file…", Cancel: "Cancel",
+			Text: "The system does not trust the certificate of the server. Its hash is:\n\n" + untrusted.Hash +
+				"\n\nCompare it with the \"Certificate\" line of \"keerelay-server code\" on the server. " +
+				"Another hash means that somebody can be between you and the server.",
+		})
+		if err != nil || same {
+			link.Hash = untrusted.Hash
+			return link, err
+		}
+	}
+	link.CAFile, err = service.config.Dialogs.File(ctx, "Certificate of the server, for example cert.pem", false)
+	return link, err
 }
 
 func (service *Service) selectDatabase(ctx context.Context) (string, error) {

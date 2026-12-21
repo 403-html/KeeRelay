@@ -13,6 +13,7 @@ import (
 	"codeberg.org/puregotk/puregotk/v4/gtk"
 
 	"github.com/403-html/keerelay/adapter/uihelper"
+	"github.com/403-html/keerelay/core/setup"
 	"github.com/403-html/keerelay/core/tray"
 )
 
@@ -66,9 +67,10 @@ func (shown *page) connect(prompt *tray.Prompt) *gtk.Widget {
 	problem(body, prompt)
 	server := adw.NewEntryRow()
 	server.SetUseMarkup(false)
-	server.SetTitle("Server address")
+	server.SetTitle("Setup string or server address")
 	server.SetInputPurpose(gtk.InputPurposeUrlValue)
 	server.ConnectEntryActivated(&shown.owner.onEnter)
+	server.ConnectNotify(&shown.owner.onNotify)
 	code := adw.NewPasswordEntryRow()
 	code.SetUseMarkup(false)
 	code.SetTitle("Code, for example 123-456")
@@ -77,11 +79,31 @@ func (shown *page) connect(prompt *tray.Prompt) *gtk.Widget {
 	fields.Append(&server.Widget)
 	fields.Append(&code.Widget)
 	body.Append(&fields.Widget)
+	found := middle("", dimmed)
+	found.SetVisible(false)
+	body.Append(&found.Widget)
+	shown.typed = func() { showSetup(server.GetText(), &code.Widget, found) }
 	shown.focused = &server.Widget
 	send := shown.button(cmp.Or(prompt.Button, "Connect"), suggested, func() {
 		shown.send(uihelper.Answer{Connection: tray.Connection{Server: server.GetText(), Code: code.GetText()}})
 	})
 	return shown.frame(prompt.Title, body, shown.button("Cancel", "", shown.cancel), send)
+}
+
+// showSetup turns off the code if the text is a setup string, and shows
+// the server of the string.
+func showSetup(text string, code *gtk.Widget, found *gtk.Label) {
+	typed, ok := setup.Parse(text)
+	code.SetSensitive(!ok)
+	found.SetVisible(ok)
+	if !ok {
+		return
+	}
+	note := "Setup string for " + typed.Server + "."
+	if typed.Hash != "" {
+		note += " The device checks the certificate before it sends the code."
+	}
+	found.SetText(note)
 }
 
 // file opens the file dialog of GTK over the window.

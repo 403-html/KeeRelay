@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/setup"
 	"github.com/403-html/keerelay/core/vault"
 )
 
@@ -23,6 +24,7 @@ var codes = []struct {
 	{"not_a_code", vault.ErrNotACode},
 	{"certificate", replica.ErrCertificate},
 	{"unresolved", replica.ErrUnresolved},
+	{"mismatch", setup.ErrMismatch},
 }
 
 func codeOf(err error) string {

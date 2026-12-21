@@ -1,6 +1,9 @@
 # KeeRelay server configuration. See docs/server.md.
 # With TLS, the default is ":8443". Without TLS, it is "127.0.0.1:8080".
 listen: ":8443"
+# The address of the server for the devices, for the setup string of
+# "keerelay-server code". Set it if the port of the host is not 8443.
+# public_url: https://nas.local:8443
 data_dir: /data
 # The largest KDBX file that the server accepts, in bytes (64 MiB).
 max_upload_size: 67108864

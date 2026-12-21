@@ -19,6 +19,7 @@ import (
 
 	"github.com/403-html/keerelay/app/relay"
 	"github.com/403-html/keerelay/core/retention"
+	"github.com/403-html/keerelay/core/setup"
 )
 
 // Default values of the configuration.
@@ -38,10 +39,13 @@ type config struct {
 	DataDir   string `yaml:"data_dir"`
 	MaxUpload int64  `yaml:"max_upload_size"`
 	// MaxStorage limits the total size of all revisions. 0 is no limit.
-	MaxStorage   int64           `yaml:"max_storage_size"`
-	MaxTransfers int             `yaml:"max_transfers"`
-	TLS          tlsConfig       `yaml:"tls"`
-	Retention    retentionConfig `yaml:"retention"`
+	MaxStorage   int64 `yaml:"max_storage_size"`
+	MaxTransfers int   `yaml:"max_transfers"`
+	// PublicURL is the address of the server for the devices, for the
+	// setup string. Without it, the setup string uses the certificate.
+	PublicURL string          `yaml:"public_url"`
+	TLS       tlsConfig       `yaml:"tls"`
+	Retention retentionConfig `yaml:"retention"`
 }
 
 // tlsConfig turns on HTTPS. BehindProxy serves plain HTTP for a reverse
@@ -107,6 +111,8 @@ func (conf config) validate() error {
 		return errors.New("tls needs both cert_file and key_file")
 	case tls.CertFile == "" && !tls.BehindProxy:
 		return errors.New("set tls.cert_file and tls.key_file, or tls.behind_proxy: true")
+	case conf.PublicURL != "" && (setup.String{Server: conf.PublicURL, Code: "-"}).Text() == "":
+		return errors.New("public_url must be an https URL without a path, for example https://nas.local:8443")
 	case conf.Retention.CleanupInterval <= 0:
 		return errors.New("retention.cleanup_interval must be more than 0")
 	}

@@ -81,8 +81,10 @@ type program struct {
 	// secret asks for a secret without an echo.
 	secret    asker
 	transport func(caPEM []byte) (http.RoundTripper, error)
-	tokens    client.Tokens
-	pause     client.Pause
+	// peek returns the certificate of a server, for a setup string.
+	peek   func(ctx context.Context, server string) (httpclient.Peeked, error)
+	tokens client.Tokens
+	pause  client.Pause
 	// store is the directory of the selected copy. home is the directory
 	// of the main copy, and copyName is empty for it.
 	store, home devicestore.Store
@@ -137,7 +139,7 @@ func main() {
 	context.AfterFunc(ctx, stop)
 	program := &program{
 		out: os.Stdout, errs: os.Stderr, getenv: os.Getenv,
-		secret: newPrompt(os.Stdin, os.Stderr).secret, transport: transport,
+		secret: newPrompt(os.Stdin, os.Stderr).secret, transport: transport, peek: httpclient.Peek,
 		tokens: tokenstore.Store{}, pause: pause, lockTries: lockTries,
 		daemonTimes: defaultTimes, manage: autostart.Execute, fromDesktop: fromDesktop,
 	}

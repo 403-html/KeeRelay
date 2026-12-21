@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"github.com/403-html/keerelay/core/merge"
+	"github.com/403-html/keerelay/core/setup"
 	"github.com/403-html/keerelay/core/status"
 	"github.com/403-html/keerelay/core/vault"
 )
@@ -86,8 +87,11 @@ func (client Client) Others(ctx context.Context) (int, error) {
 
 // Connect changes the settings and links the database. It returns
 // replica.ErrNoToken if it needs a code.
-func (client Client) Connect(ctx context.Context, server, database, code, caFile string) error {
-	return client.run(ctx, Request{Command: Connect, Server: server, Database: database, Code: code, CAFile: caFile})
+func (client Client) Connect(ctx context.Context, link setup.Link) error {
+	return client.run(ctx, Request{
+		Command: Connect, Server: link.Server, Database: link.Database,
+		Code: link.Code, CAFile: link.CAFile, Hash: link.Hash,
+	})
 }
 
 func (client Client) run(ctx context.Context, request Request) error {

@@ -16,6 +16,7 @@ import (
 	app "github.com/403-html/keerelay/app/tray"
 	"github.com/403-html/keerelay/core/merge"
 	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/setup"
 	"github.com/403-html/keerelay/core/status"
 	"github.com/403-html/keerelay/core/tray"
 	"github.com/403-html/keerelay/core/vault"
@@ -65,8 +66,10 @@ type world struct {
 	revisions                       []vault.Revision
 	// warning is the answer of Leave.
 	warning string
-	// untrusted needs a CA file for Connect.
+	// untrusted needs a CA file for Connect. hash is the hash of a
+	// certificate that the system does not trust.
 	untrusted bool
+	hash      string
 	// windows is the number of open windows of Begin. shown has it for
 	// each failure.
 	windows int
@@ -164,9 +167,10 @@ func (world *world) Others(context.Context) (int, error) {
 	return 2, nil
 }
 
-func (world *world) Connect(_ context.Context, server, database, typed, caFile string) error {
-	if world.untrusted && caFile == "" {
-		return replica.ErrCertificate
+func (world *world) Connect(_ context.Context, link setup.Link) error {
+	server, database, typed := link.Server, link.Database, link.Code
+	if err := world.trusts(link); err != nil {
+		return err
 	}
 	if !world.enrolled || world.health.Server != server {
 		if typed == "" {
@@ -181,6 +185,21 @@ func (world *world) Connect(_ context.Context, server, database, typed, caFile s
 	}
 	world.enrolled, world.health.Server = true, server
 	return world.call("connect %s %s", server, database)
+}
+
+// trusts checks the certificate as the daemon does.
+func (world *world) trusts(link setup.Link) error {
+	switch {
+	case link.CAFile != "":
+		return nil
+	case world.untrusted:
+		return replica.ErrCertificate
+	case world.hash == "" || setup.Same(link.Hash, world.hash):
+		return nil
+	case link.Hash != "":
+		return setup.ErrMismatch
+	}
+	return setup.Untrusted{Hash: world.hash}
 }
 
 func (world *world) Show(menu tray.Menu) { world.menu = menu }
@@ -534,6 +553,45 @@ func TestSyncShowsAtOnce(t *testing.T) {
 		world.service.Click(t.Context(), tray.Sync)
 		if world.menu.Icon != tray.IconSynced || len(world.failures) != 1 {
 			t.Errorf("icon %s, failures %q", world.menu.Icon, world.failures)
+		}
+	})
+}
+
+// hash is the hash of the certificate of the test server.
+const hash = "APLG-3UEI-GXA4-UPYS"
+
+// TestSetupString connects with a setup string, without more questions.
+func TestSetupString(t *testing.T) {
+	run(t, func(_ *testing.T, world *world) {
+		world.hash = hash
+		world.click(tray.Server, []answer{{text: " keerelay://two/" + code + "/" + hash}}, "connect https://two ")
+	})
+}
+
+// TestCompareTheHash shows the hash of a certificate that the system does
+// not trust. The user can also select its file.
+func TestCompareTheHash(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.hash = hash
+		world.click(tray.Server, []answer{{text: "https://two", code: code}, {yes: true}}, "connect https://two ")
+		if !strings.Contains(world.asked[1], hash) {
+			t.Errorf("dialogs %q", world.asked)
+		}
+		world.enrolled = false
+		world.click(tray.Server, []answer{{text: "https://three", code: code}, {}, {text: "/cert.pem"}}, "connect https://three ")
+		world.click(tray.Server, []answer{{text: "https://four", code: code}, cancel})
+	})
+}
+
+// TestOtherCertificate stops if the server has another certificate than
+// the setup string.
+func TestOtherCertificate(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.hash = hash
+		world.answers = []answer{{text: "keerelay://two/" + code + "/AAAA-AAAA-AAAA-AAAA"}}
+		world.service.Click(t.Context(), tray.Server)
+		if len(world.calls) != 0 || len(world.failures) != 1 || !strings.Contains(world.failures[0], "does not match") {
+			t.Errorf("calls %q, failures %q", world.calls, world.failures)
 		}
 	})
 }

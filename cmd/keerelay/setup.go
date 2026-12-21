@@ -18,13 +18,14 @@ import (
 	"github.com/403-html/keerelay/adapter/kdbxfile"
 	"github.com/403-html/keerelay/app/client"
 	"github.com/403-html/keerelay/core/replica"
+	"github.com/403-html/keerelay/core/setup"
 	"github.com/403-html/keerelay/core/vault"
 )
 
 // init sets up what is missing: the settings, the registration of the
 // device and the link. It is safe to run it again.
 func (program *program) init(ctx context.Context, flags *flag.FlagSet, args []string) error {
-	name, err := program.initConfig(flags, args)
+	name, typed, err := program.initConfig(ctx, flags, args)
 	if err != nil {
 		return err
 	}
@@ -32,7 +33,7 @@ func (program *program) init(ctx context.Context, flags *flag.FlagSet, args []st
 	if err != nil {
 		return err
 	}
-	if err := program.enroll(ctx, config, name); err != nil {
+	if err := program.enroll(ctx, config, name, typed.Code); err != nil {
 		return err
 	}
 	service, err := program.service(ctx, config)
@@ -48,23 +49,29 @@ func (program *program) init(ctx context.Context, flags *flag.FlagSet, args []st
 }
 
 // initConfig writes the flags and the path to the config file. Without
-// them, the file stays as the user wrote it.
-func (program *program) initConfig(flags *flag.FlagSet, args []string) (string, error) {
+// them, the file stays as the user wrote it. The server can be a setup
+// string, with the code and the hash of the certificate.
+func (program *program) initConfig(ctx context.Context, flags *flag.FlagSet, args []string) (string, setup.String, error) {
 	config, err := program.store.LoadConfig()
 	if err != nil {
-		return "", err
+		return "", setup.String{}, err
 	}
 	old := config
 	name := flags.String("name", program.deviceName(), "name of this device on the server")
-	flags.StringVar(&config.Server, "server", config.Server, "server address, for example https://keerelay.example:8443")
+	flags.StringVar(&config.Server, "server", config.Server,
+		"server address, for example https://keerelay.example:8443, or the setup string of \"keerelay-server code\"")
 	caFile := flags.String("ca-file", "", "PEM file with the CA of a private server certificate")
 	keyFile := flags.String("key-file", "", "key file of the database")
 	rest, err := parse(flags, args, -1)
 	if err != nil {
-		return "", err
+		return "", setup.String{}, err
 	}
 	if len(rest) > 1 {
-		return "", errors.New("give one database")
+		return "", setup.String{}, errors.New("give one database")
+	}
+	typed, err := program.readSetup(ctx, &config)
+	if err != nil {
+		return "", typed, err
 	}
 	// A relative path on the command line starts at the current directory.
 	for _, item := range []struct {
@@ -75,13 +82,13 @@ func (program *program) initConfig(flags *flag.FlagSet, args []string) (string, 
 			continue
 		}
 		if *item.target, err = filepath.Abs(item.path); err != nil {
-			return "", err
+			return "", typed, err
 		}
 	}
 	if config == old {
-		return *name, nil
+		return *name, typed, nil
 	}
-	return *name, program.store.SaveConfig(config)
+	return *name, typed, program.store.SaveConfig(config)
 }
 
 // deviceName is the name of the computer. A copy adds its name, for
@@ -145,7 +152,7 @@ func (program *program) expand(path string) (string, error) {
 
 // enroll asks for a code only if the server does not accept the stored
 // token.
-func (program *program) enroll(ctx context.Context, config replica.Config, name string) error {
+func (program *program) enroll(ctx context.Context, config replica.Config, name, code string) error {
 	server, err := program.connect(config, "")
 	if err != nil {
 		return err
@@ -153,10 +160,15 @@ func (program *program) enroll(ctx context.Context, config replica.Config, name 
 	account := program.account()
 	account.Server = server
 	ready, err := account.Ready(ctx, config.Server)
+	if errors.Is(err, replica.ErrCertificate) {
+		return program.certificateHint(ctx, config.Server, err)
+	}
 	if err != nil || ready {
 		return err
 	}
-	code, err := program.code(ctx, config.Server)
+	if code == "" {
+		code, err = program.code(ctx, config.Server)
+	}
 	if err != nil {
 		return err
 	}
@@ -200,6 +212,58 @@ func (program *program) connect(config replica.Config, token string) (*httpclien
 		return nil, err
 	}
 	return httpclient.New(config.Server, token, transport)
+}
+
+// readSetup reads a setup string in the server address. It checks the
+// certificate with the hash before the device sends the code.
+func (program *program) readSetup(ctx context.Context, config *replica.Config) (setup.String, error) {
+	typed, ok := setup.Parse(config.Server)
+	if !ok {
+		return typed, nil
+	}
+	config.Server = typed.Server
+	if typed.Hash == "" {
+		return typed, nil
+	}
+	return typed, program.pinned(ctx, config, typed.Hash)
+}
+
+// pinned checks the certificate of the server with the hash of a setup
+// string, before the device sends the code. If the system does not trust
+// the certificate, the device keeps it as its CA file.
+func (program *program) pinned(ctx context.Context, config *replica.Config, hash string) error {
+	peeked, err := program.peek(ctx, config.Server)
+	if err != nil {
+		return err
+	}
+	if !setup.Same(hash, setup.Hash(peeked.Certificate)) {
+		return setup.ErrMismatch
+	}
+	if peeked.Trusted {
+		return nil
+	}
+	config.CAFile, err = program.store.SaveCertificate(peeked.Certificate)
+	return err
+}
+
+// untrusted adds the hash of the certificate to a certificate error, so
+// that the user can compare it.
+func (program *program) untrusted(ctx context.Context, server string, err error) error {
+	peeked, peekErr := program.peek(ctx, server)
+	if peekErr != nil || peeked.Trusted {
+		return err
+	}
+	return setup.Untrusted{Hash: setup.Hash(peeked.Certificate)}
+}
+
+// certificateHint tells the user how to trust the certificate.
+func (program *program) certificateHint(ctx context.Context, server string, err error) error {
+	var untrusted setup.Untrusted
+	if !errors.As(program.untrusted(ctx, server, err), &untrusted) {
+		return err
+	}
+	return fmt.Errorf("the system does not trust the certificate of the server. Its hash is %s. "+
+		"Compare it with \"keerelay-server code\", and then use the setup string or -ca-file: %w", untrusted.Hash, err)
 }
 
 // readCA returns the private CA, or nothing without one.

@@ -46,7 +46,9 @@ type page struct {
 	// focused gets the focus when the page shows.
 	focused *gtk.Widget
 	// rows answers a click on a row of the list. chooser is a file dialog.
-	rows    func(index int)
+	rows func(index int)
+	// typed reads a field again after each change of a text.
+	typed   func()
 	chooser func()
 	opened  func(result gio.AsyncResult)
 

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/403-html/keerelay/core/merge"
+	"github.com/403-html/keerelay/core/setup"
 	"github.com/403-html/keerelay/core/status"
 	"github.com/403-html/keerelay/core/vault"
 )
@@ -102,6 +103,9 @@ type Request struct {
 	Code string `json:"code,omitempty"`
 	// CAFile is a certificate of the server, only for Connect.
 	CAFile string `json:"ca_file,omitempty"`
+	// Hash is the hash of the certificate from a setup string, only for
+	// Connect. The daemon checks it before it sends the code.
+	Hash string `json:"hash,omitempty"`
 	// Copy is a new copy for Copies, or with Remove, a copy to remove.
 	// Only the main daemon has this command.
 	Copy   string `json:"copy,omitempty"`
@@ -131,6 +135,9 @@ type Response struct {
 	Copies []string `json:"copies,omitempty"`
 	// Others is the number of other active devices.
 	Others *int `json:"others,omitempty"`
+	// Hash is the certificate that the system does not trust, with the
+	// "certificate" code.
+	Hash string `json:"hash,omitempty"`
 }
 
 // Check returns an error if the client cannot get the response.
@@ -227,6 +234,10 @@ func answer(ctx context.Context, conn net.Conn, handler Handler) {
 	response.Version = Version
 	if err != nil {
 		response.Error, response.Code = err.Error(), codeOf(err)
+		var untrusted setup.Untrusted
+		if errors.As(err, &untrusted) {
+			response.Hash = untrusted.Hash
+		}
 	}
 	data, err := encode(response)
 	if err != nil {
@@ -272,6 +283,9 @@ func Exchange(ctx context.Context, dir string, request Request) (Response, error
 	}
 	if response.Version != Version {
 		return Response{}, ErrProtocol
+	}
+	if response.Error != "" && response.Hash != "" {
+		return response, setup.Untrusted{Hash: response.Hash}
 	}
 	if response.Error != "" {
 		return response, remoteError{text: response.Error, cause: errorOf(response.Code)}

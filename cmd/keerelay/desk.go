@@ -6,6 +6,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"os"
 	"time"
 
@@ -231,11 +232,20 @@ func (desk desk) configure(ctx context.Context, request ipc.Request) (replica.Co
 	changed.Server = cmp.Or(request.Server, old.Server)
 	changed.Database = cmp.Or(request.Database, old.Database)
 	changed.CAFile = cmp.Or(request.CAFile, old.CAFile)
+	if request.Hash != "" {
+		if err := desk.program.pinned(ctx, &changed, request.Hash); err != nil {
+			return old, err
+		}
+	}
 	config, err := desk.program.checked(changed)
 	if err != nil {
 		return config, err
 	}
-	if err := desk.enroll(ctx, config, request.Code); err != nil || changed == old {
+	err = desk.enroll(ctx, config, request.Code)
+	if errors.Is(err, replica.ErrCertificate) && request.Hash == "" {
+		err = desk.program.untrusted(ctx, config.Server, err)
+	}
+	if err != nil || changed == old {
 		return config, err
 	}
 	return config, desk.program.store.SaveConfig(changed)
