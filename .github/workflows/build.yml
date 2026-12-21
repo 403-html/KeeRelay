@@ -84,14 +84,37 @@ jobs:
           merge-multiple: true
       - name: update the edge prerelease
         run: |
-          notes="Build of main at ${GITHUB_SHA}. It is not a release. It changes with each push to main."
+          # Read the old commit of the tag before the tag moves.
+          old=$(gh api "repos/${GH_REPO}/git/refs/tags/edge" --jq '.object.sha' 2>/dev/null || true)
+          notes="${RUNNER_TEMP}/notes.md"
+          {
+            echo '> [!WARNING]'
+            echo '> This is a development build of `main`. It changes with each push.'
+            echo '> Do not use it for your only copy of a database.'
+            echo
+            echo '## Server image'
+            echo
+            echo '```sh'
+            echo 'docker pull ghcr.io/403-html/keerelay-server:edge'
+            echo '```'
+            if [ -n "$old" ] && [ "$old" != "$GITHUB_SHA" ]; then
+              echo
+              echo '## Changes since the previous edge build'
+              echo
+              # Merge commits only repeat the PR title, so skip them.
+              gh api "repos/${GH_REPO}/compare/${old}...${GITHUB_SHA}" \
+                --jq '.commits[] | select(.parents | length == 1) | "- " + (.commit.message | split("\n")[0])'
+              echo
+              echo "[Full diff](https://github.com/${GH_REPO}/compare/${old}...${GITHUB_SHA})"
+            fi
+          } > "$notes"
           if gh release view edge >/dev/null 2>&1; then
             gh api -X PATCH "repos/${GH_REPO}/git/refs/tags/edge" -f sha="${GITHUB_SHA}" -F force=true >/dev/null
             for asset in $(gh release view edge --json assets --jq '.assets[].name'); do
               gh release delete-asset edge "$asset" -y
             done
-            gh release edit edge --prerelease --notes "$notes"
+            gh release edit edge --prerelease --notes-file "$notes"
           else
-            gh release create edge --prerelease --target "${GITHUB_SHA}" --title "edge" --notes "$notes"
+            gh release create edge --prerelease --target "${GITHUB_SHA}" --title "edge" --notes-file "$notes"
           fi
           gh release upload edge dist/* --clobber
