@@ -177,9 +177,12 @@ data before it sends it. The device must check the digest too.
   `507 Insufficient Storage`.
 - Each transfer holds one `.kdbx` file in memory. A request waits for a
   free transfer slot.
-- 20 failed logins in one minute block the client address for the rest
-  of that minute with `429 Too Many Requests`. Behind a proxy, the client
-  address is the last `X-Forwarded-For` entry.
+- After 20 failed logins in one minute, each bad token and each new code
+  from the client address gets `429 Too Many Requests` for the rest of
+  that minute. A device with a good token can still sync. Behind a proxy,
+  the client address is the last `X-Forwarded-For` entry.
+- When the server stops, it waits up to 15 s for open transfers. Docker
+  waits only 10 s by default. The Compose file sets 20 s.
 
 ## Merge bases
 
