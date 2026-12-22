@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeGH writes its arguments to a file and knows a small repository.
@@ -26,6 +27,7 @@ case "$*" in
   *git/refs/tags/*--jq*) echo old ;;
   "release view"*assets*) printf '%s\n' old.tar.gz new.tar.gz ;;
   "release view"*) exit "$MISSING" ;;
+  *--notes-file*) cat "${@: -1}" >> "$CALLS" ;;
 esac
 `
 
@@ -90,6 +92,7 @@ func TestPublish(t *testing.T) {
 	}{
 		"edge": {[]string{"CHANNEL=edge", "VERSION=", "GITHUB_SHA=head"},
 			[]string{"PATCH repos/me/app/git/refs/tags/edge -f sha=head", "release edit edge --prerelease",
+				"**Built:** " + time.Now().UTC().Format("2006-01-02 "), " UTC from head\n", "- fix: one",
 				"release upload edge dist/new.tar.gz --clobber", "delete-asset edge old.tar.gz"},
 			[]string{"release create", "delete-asset edge new.tar.gz"}},
 		"first edge": {[]string{"CHANNEL=edge", "VERSION=", "GITHUB_SHA=head", "MISSING=1"},

@@ -21,7 +21,8 @@ old=$(gh api "repos/${GH_REPO}/git/refs/tags/edge" --jq .object.sha 2>/dev/null)
 notes=$(mktemp)
 trap 'rm -f "$notes"' EXIT
 {
-  printf '%s\n' '> [!WARNING]' \
+  # GitHub always shows the date of the first edge release.
+  printf '%s\n' "**Built:** $(date -u '+%Y-%m-%d %H:%M') UTC from ${GITHUB_SHA}" '' '> [!WARNING]' \
     '> This is a development build of `main`. It changes with each push.' \
     '> Do not use it for your only copy of a database.' '' \
     '## Server image' '' '```sh' 'docker pull ghcr.io/403-html/keerelay-server:edge' '```'
