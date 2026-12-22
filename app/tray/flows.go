@@ -303,6 +303,40 @@ func (service *Service) connectTo(ctx context.Context, server, database string) 
 	return service.finish(ctx, server, first)
 }
 
+// started tells welcome about the first report after the start.
+func (service *Service) started(report status.Report) {
+	if report.State == status.Pending || report.State == status.Synchronizing {
+		return
+	}
+	select {
+	case service.ready <- report.Cause == status.CauseSetup:
+	default:
+	}
+}
+
+// welcome opens windows after the user started the program. Without them,
+// a desktop without tray icons shows nothing.
+func (service *Service) welcome(ctx context.Context) {
+	if !service.config.Desktop.ShowsTray() {
+		service.warnNoTray(ctx)
+	}
+	select {
+	case <-ctx.Done():
+	case setup := <-service.ready:
+		if setup {
+			service.Click(ctx, tray.Fix)
+		}
+	}
+}
+
+func (service *Service) warnNoTray(ctx context.Context) {
+	service.dialog.Lock()
+	defer service.dialog.Unlock()
+	ctx, end := service.config.Dialogs.Begin(ctx)
+	defer end()
+	service.report(ctx, tray.Diagnostics, service.config.Dialogs.Show(ctx, "No tray icon", tray.NoTrayText))
+}
+
 // isNew reports if the device has no linked database. An older version
 // could save the path of a database that has no link.
 func (service *Service) isNew(health status.Health) bool {

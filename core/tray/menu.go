@@ -86,6 +86,8 @@ type View struct {
 	LoginHidden bool
 	// Copy is true for a copy other than the main copy.
 	Copy bool
+	// Version is the build of the tray client.
+	Version string
 	// Starting is true from a click on "Sync now" until the daemon reports.
 	Starting bool
 }

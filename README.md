@@ -92,33 +92,20 @@ a tested release.
    gh attestation verify <archive> -R 403-html/keerelay
    ```
 
-3. Unpack it into a folder that stays, for example `~/Apps/keerelay`.
-
-**On Linux,** you can install both programs in `~/.local/bin`. You do not
-need `sudo`.
-
-1. In the unpacked folder, run:
+3. Unpack it. On macOS and Windows, use a folder that stays.
+4. On Linux, run this in the unpacked folder. You do not need `sudo`:
 
    ```sh
-   mkdir -p ~/.local/bin
-   install -m 755 keerelay keerelay-ui ~/.local/bin/
+   ./keerelay install
    ```
 
-2. Run `command -v keerelay`. If it shows no path, add the directory to
-   your `PATH`. For Bash, run:
+   It copies the programs to `~/.local/bin` and adds KeeRelay to the
+   application menu. If the directory is not in your `PATH`, it shows the
+   line to add.
 
-   ```sh
-   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
-   source ~/.bashrc
-   ```
-
-3. Start the tray icon and the daemon in the background:
-
-   ```sh
-   nohup keerelay tray -daemon >/dev/null 2>&1 &
-   ```
-
-   Without `nohup` and `&`, the tray uses the terminal until you close it.
+**To update,** do the same steps again. `install` also starts an installed
+daemon again. Then click **Quit** in the tray and open KeeRelay again.
+`keerelay version` shows the build.
 
 <details>
 <summary>Build the programs yourself</summary>
@@ -138,8 +125,9 @@ as `keerelay`. It shows the windows of the tray.
 
 ### 3. Connect each device
 
-1. Open `keerelay`, for example with a double click in your file manager.
-   It shows an icon in the tray and starts the daemon.
+1. Open KeeRelay from the application menu. On macOS and Windows, open
+   `keerelay` with a double click. It starts the daemon, shows an icon in
+   the tray and opens the setup.
 2. On the server, run this to get a setup string:
 
    ```sh
@@ -149,12 +137,12 @@ as `keerelay`. It shows the windows of the tray.
    With Docker Compose, run `docker compose exec keerelay /keerelay-server code`
    in `deploy`.
 
-3. In the menu, click **Set up this device…**.
-4. Paste the setup string, for example
+3. Paste the setup string into the setup window. If you closed the window,
+   click the tray icon and then **Set up this device…**. Example:
    `keerelay://nas.local:8443/123-456/K7Q2-M9XD-4HPA-R3TW`.
-5. On the first device, select your database. On each other device, select
+4. On the first device, select your database. On each other device, select
    **Download it…** and where to save it.
-6. Select **Start at login**, so that KeeRelay also runs after a restart.
+5. Select **Start at login**, so that KeeRelay also runs after a restart.
 
 The first device uploads its database, and each other device downloads
 it. A setup string works one time, for 20 minutes. It also has a hash of

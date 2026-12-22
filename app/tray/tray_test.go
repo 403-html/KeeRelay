@@ -82,6 +82,8 @@ type world struct {
 	// syncFails is the error of Sync. during has the icon during Sync.
 	syncFails error
 	during    tray.Icon
+	// noTray is a desktop without tray icons.
+	noTray bool
 }
 
 func (world *world) Leave(context.Context) (string, error) {
@@ -271,6 +273,7 @@ func (dialogs dialogs) Fail(_ context.Context, text string) error {
 
 func (world *world) Open(path string) error      { return world.call("open %s", path) }
 func (world *world) Start(context.Context) error { return world.call("start") }
+func (world *world) ShowsTray() bool             { return !world.noTray }
 func (world *world) Logins() (bool, bool, bool)  { return world.login, !world.login, true }
 
 func (world *world) Notify(text string) error {

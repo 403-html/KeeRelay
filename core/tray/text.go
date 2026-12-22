@@ -221,9 +221,13 @@ func (view View) Facts(health *status.Health, others *int, now time.Time) []Fact
 	}
 	add("Daemon", view.look().name)
 	add("Problem", view.Problem)
+	add("Version", view.Version)
 	if health == nil {
 		add("Database", view.Database)
 		return facts
+	}
+	if health.Version != view.Version {
+		add("Daemon version", cmp.Or(health.Version, "older")+". Restart the daemon and the tray icon.")
 	}
 	report := view.Report
 	add("Reason", report.Message)

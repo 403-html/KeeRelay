@@ -79,6 +79,8 @@ type Desktop interface {
 	// Open opens a file with its default program.
 	Open(path string) error
 	Notify(text string) error
+	// ShowsTray reports if the desktop shows tray icons.
+	ShowsTray() bool
 	// Start starts the daemon.
 	Start(ctx context.Context) error
 	// Logins tells if the daemon and the tray client start at login.
@@ -100,6 +102,11 @@ type Config struct {
 	Now func() time.Time
 	// Retry is the time between two looks for the daemon.
 	Retry time.Duration
+	// Version is the build of this program.
+	Version string
+	// Welcome is true if the user started the program. Then a new device
+	// opens the setup, because the user can miss the icon.
+	Welcome bool
 	// Quit ends the program.
 	Quit func()
 }
@@ -117,14 +124,24 @@ type Service struct {
 	// sent is true when the daemon got the sync of a click. Its next
 	// report shows the sync, so it ends view.Starting.
 	sent bool
+	// ready gets one value at the first report of a complete start. It
+	// is true if the device needs the setup.
+	ready chan bool
 }
 
 // New returns a tray client.
-func New(config Config) *Service { return &Service{config: config, dialog: &sync.Mutex{}} }
+func New(config Config) *Service {
+	return &Service{
+		config: config, dialog: &sync.Mutex{}, ready: make(chan bool, 1), view: tray.View{Version: config.Version},
+	}
+}
 
 // Run shows the status until the context ends.
 func (service *Service) Run(ctx context.Context) {
 	service.refreshLogins()
+	if service.config.Welcome {
+		go service.welcome(ctx)
+	}
 	var number uint64
 	for ctx.Err() == nil {
 		report, next, err := service.config.Daemon.Wait(ctx, number)
@@ -163,6 +180,7 @@ func (service *Service) received(report status.Report) {
 			view.Starting, service.sent = false, false
 		}
 	})
+	service.started(report)
 	if notice := service.notices.Next(report, service.config.Now()); notice != "" {
 		service.notify(notice)
 	}

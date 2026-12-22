@@ -64,6 +64,9 @@ const usage = `Usage: keerelay [-copy <name>] <command> [flags] [arguments]
   pause, resume         Stop or start the automatic sync
   unlock, lock          Give the daemon the master password, or remove it
   tray [-daemon]        Show the status and a menu in the system tray
+  install               Copy the programs to ~/.local/bin and add the
+                        application menu entry, only on Linux
+  version               Show the version
 
 The settings are in config.yaml. "keerelay status" shows its path.
 -copy selects another copy of the vault on this computer, for example a USB
@@ -128,7 +131,8 @@ var commands = map[string]command{
 	"status": {run: (*program).status, shared: true}, "daemon": {run: (*program).daemon, shared: true},
 	"pause": {run: (*program).pauseSync, shared: true}, "resume": {run: (*program).resumeSync, shared: true},
 	"unlock": {run: (*program).unlock, shared: true}, "lock": {run: (*program).lock, shared: true},
-	trayCommand: {run: (*program).tray, shared: true},
+	trayCommand: {run: (*program).tray, shared: true}, "install": {run: (*program).installPrograms, shared: true},
+	"version": {run: (*program).version, shared: true}, "--version": {run: (*program).version, shared: true},
 }
 
 func main() {
