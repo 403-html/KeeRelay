@@ -206,7 +206,7 @@ func (group *Group) addCopy(ctx context.Context) error {
 		taken = append(taken, group.label(existing))
 	}
 	group.lock.Unlock()
-	database, err := main.selectDatabase(ctx)
+	database, _, err := main.selectDatabase(ctx, "")
 	if err != nil {
 		return err
 	}

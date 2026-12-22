@@ -25,6 +25,8 @@ var codes = []struct {
 	{"certificate", replica.ErrCertificate},
 	{"unresolved", replica.ErrUnresolved},
 	{"mismatch", setup.ErrMismatch},
+	{"other_database", replica.ErrNoAncestor},
+	{"corrupt", replica.ErrCorrupt},
 }
 
 func codeOf(err error) string {

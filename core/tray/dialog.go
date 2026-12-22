@@ -3,7 +3,11 @@
 
 package tray
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/403-html/keerelay/core/replica"
+)
 
 // ErrCancelled means that the user closed a dialog.
 var ErrCancelled = errors.New("cancelled")
@@ -48,3 +52,34 @@ const (
 	KeepRemote = "Keep the server"
 	Later      = "Later"
 )
+
+// DatabaseQuestion asks for the database of a new device. filled is true
+// if the server already has a database. problem is about the last file.
+func DatabaseQuestion(filled bool, problem string) Question {
+	question := Question{
+		Title: "Database", Text: "The server has no database yet. Select the one to upload.",
+		First: "Select the file…", Cancel: "Cancel",
+	}
+	if filled {
+		question.Text = "The server already has your database. Select where to save it on this device."
+		question.First, question.Second = "Download it…", "I have a copy…"
+	}
+	if problem != "" {
+		question.Text = problem + "\n\n" + question.Text
+	}
+	return question
+}
+
+// FileProblem tells why a database does not fit, if another file can fix
+// the error. selected is false if the damaged data can be a download.
+func FileProblem(err error, selected bool) string {
+	switch {
+	case errors.Is(err, replica.ErrNoAncestor):
+		return "The file that you selected is not a copy of the database on the server. KeeRelay did not change it. " +
+			"To keep its entries, download the database to a new file. " +
+			"Then merge your old file into it with your KeePass app."
+	case selected && errors.Is(err, replica.ErrCorrupt):
+		return "The file that you selected is not a complete KeePass database. KeeRelay did not change it."
+	}
+	return ""
+}

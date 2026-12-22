@@ -154,9 +154,13 @@ func (desk desk) resolve(ctx context.Context, request ipc.Request, _ *ipc.Respon
 	})
 }
 
+// revisions also works before the user selects a database.
 func (desk desk) revisions(ctx context.Context, _ ipc.Request, response *ipc.Response) error {
-	config, err := desk.program.config()
+	config, err := desk.program.store.LoadConfig()
 	if err != nil {
+		return err
+	}
+	if config, err = desk.program.reachable(config); err != nil {
 		return err
 	}
 	service, err := desk.vault(ctx, config)
@@ -204,12 +208,12 @@ func (desk desk) others(ctx context.Context, _ ipc.Request, response *ipc.Respon
 	return err
 }
 
-// connect does the steps of init. It writes the settings only after the
-// server accepted a token.
+// connect does the steps of init. It writes the server only after the
+// server accepted a token. Without a database, it only registers.
 func (desk desk) connect(ctx context.Context, request ipc.Request, _ *ipc.Response) error {
 	return desk.withLock(ctx, func() error {
 		config, err := desk.configure(ctx, request)
-		if err != nil {
+		if err != nil || config.Database == "" {
 			return err
 		}
 		service, err := desk.vault(ctx, config)
@@ -218,11 +222,29 @@ func (desk desk) connect(ctx context.Context, request ipc.Request, _ *ipc.Respon
 		}
 		// The daemon also does this sync with all its checks.
 		_, err = service.Setup(ctx, client.Options{Background: true})
-		return err
+		return errors.Join(err, desk.saveDatabase(request.Database, config.Database, err == nil))
 	})
 }
 
-// configure enrolls the device with the new settings and writes them.
+// saveDatabase writes the path of the database. After a failed setup, it
+// does this only for a linked file. So the user can select another file.
+func (desk desk) saveDatabase(typed, path string, ready bool) error {
+	if typed == "" {
+		return nil
+	}
+	if state, err := desk.program.store.Load(); !ready && (err != nil || state.Database != path) {
+		return nil
+	}
+	config, err := desk.program.store.LoadConfig()
+	if err != nil {
+		return err
+	}
+	config.Database = typed
+	return desk.program.store.SaveConfig(config)
+}
+
+// configure enrolls the device with the new settings. It writes them
+// without the database.
 func (desk desk) configure(ctx context.Context, request ipc.Request) (replica.Config, error) {
 	old, err := desk.program.store.LoadConfig()
 	if err != nil {
@@ -237,7 +259,11 @@ func (desk desk) configure(ctx context.Context, request ipc.Request) (replica.Co
 			return old, err
 		}
 	}
-	config, err := desk.program.checked(changed)
+	check := desk.program.checked
+	if changed.Database == "" {
+		check = desk.program.reachable
+	}
+	config, err := check(changed)
 	if err != nil {
 		return config, err
 	}
@@ -245,6 +271,7 @@ func (desk desk) configure(ctx context.Context, request ipc.Request) (replica.Co
 	if errors.Is(err, replica.ErrCertificate) && request.Hash == "" {
 		err = desk.program.untrusted(ctx, config.Server, err)
 	}
+	changed.Database = old.Database
 	if err != nil || changed == old {
 		return config, err
 	}

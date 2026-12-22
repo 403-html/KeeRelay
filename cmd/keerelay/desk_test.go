@@ -170,6 +170,44 @@ func TestDeskSetsUpADevice(t *testing.T) {
 	}
 }
 
+// TestDeskForgetsAWrongFile connects without a database first. A database
+// that is not a copy of the vault does not stay in the settings.
+func TestDeskForgetsAWrongFile(t *testing.T) {
+	t.Parallel()
+	home, _ := daemons(t)
+	phone, ctx := newMachine(t, home.handler), context.Background()
+	background := phone.startDaemon()
+	desk := background.client()
+	background.wait(status.Error, always)
+	if _, err := desk.Revisions(ctx); err == nil {
+		t.Error("there are revisions without a server")
+	}
+	check(t, desk.Connect(ctx, setup.Link{Server: serverURL, Code: newCode(t, home.handler)}))
+	if revs, err := desk.Revisions(ctx); err != nil || len(revs) == 0 {
+		t.Fatalf("revisions %v, %v", revs, err)
+	}
+	phone.create()
+	before, err := os.ReadFile(phone.path)
+	check(t, err)
+	if err := desk.Connect(ctx, setup.Link{Database: phone.path}); !errors.Is(err, replica.ErrNoAncestor) {
+		t.Fatalf("error %v", err)
+	}
+	after, err := os.ReadFile(phone.path)
+	check(t, err)
+	health, err := desk.Health(ctx)
+	check(t, err)
+	if health.Database != "" || health.Server != serverURL || !bytes.Equal(before, after) {
+		t.Errorf("health %+v", health)
+	}
+	check(t, os.Remove(phone.path))
+	check(t, desk.Connect(ctx, setup.Link{Database: phone.path}))
+	health, err = desk.Health(ctx)
+	check(t, err)
+	if health.Database != phone.path || phone.secret() != "first-pass" {
+		t.Errorf("health %+v", health)
+	}
+}
+
 // TestDeskSyncsDuringAPause checks that only the user starts a sync then.
 func TestDeskSyncsDuringAPause(t *testing.T) {
 	t.Parallel()
