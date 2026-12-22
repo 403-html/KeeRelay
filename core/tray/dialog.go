@@ -53,6 +53,14 @@ const (
 	Later      = "Later"
 )
 
+// NoTrayText is for a desktop that does not show tray icons.
+const NoTrayText = "KeeRelay runs, but this desktop does not show tray icons. You do not see its status, its menu or " +
+	"its icon.\n\nOn GNOME, install the extension \"AppIndicator and KStatusNotifierItem Support\". " +
+	"The sync works without the icon."
+
+// RunningText is for a second start of the tray client.
+const RunningText = "KeeRelay already runs. Click its icon in the system tray for the status and the menu."
+
 // DatabaseQuestion asks for the database of a new device. filled is true
 // if the server already has a database. problem is about the last file.
 func DatabaseQuestion(filled bool, problem string) Question {

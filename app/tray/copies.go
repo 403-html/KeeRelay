@@ -69,6 +69,7 @@ func (group *Group) add(name string, daemon Daemon) *child {
 	added := &child{name: name, menu: tray.View{Copy: name != ""}.Menu(group.config.Now()), stop: func() {}}
 	config := group.config.Config
 	config.Daemon, config.Screen = daemon, childScreen{group, added}
+	config.Welcome = config.Welcome && name == ""
 	config.Desktop = notifier{Desktop: config.Desktop, group: group, child: added}
 	added.service = New(config)
 	added.service.dialog = &group.dialog

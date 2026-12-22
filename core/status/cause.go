@@ -72,4 +72,6 @@ type Health struct {
 	Database   string `json:"database"`
 	DeviceName string `json:"device_name"`
 	DeviceID   string `json:"device_id"`
+	// Version is the build of the daemon. An older daemon has none.
+	Version string `json:"version,omitempty"`
 }

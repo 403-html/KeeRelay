@@ -9,15 +9,20 @@ command to the daemon through the [local connection](daemon.md#local-connection)
 1. Unpack the archive of the
    [edge prerelease](https://github.com/403-html/keerelay/releases/tag/edge),
    or run `make dist`. Keep `keerelay` and `keerelay-ui` in one directory.
-2. Open `keerelay`, for example with a double click in your file manager.
-   Without a command and without a terminal, it runs `keerelay tray
-   -daemon`. In a terminal, run `keerelay tray`.
-3. If the menu shows **Start the daemon**, click it.
-4. If the menu shows **Set up this device…**, click it. The dialogs ask for
-   the server address, a code and the database. To get a code, see
-   [Devices](server.md#devices).
-5. Select **Start at login** on the last page. Without the icon, you get
+2. On Linux, run `./keerelay install` in the unpacked folder. Then open
+   KeeRelay from the application menu.
+3. On other systems, open `keerelay` with a double click. Without a
+   command and without a terminal, it runs `keerelay tray -daemon`. In a
+   terminal, run `keerelay tray`.
+4. If the menu shows **Start the daemon**, click it.
+5. On a new device, the setup opens. If you closed it, click **Set up
+   this device…** in the menu. The dialogs ask for the server address, a
+   code and the database. To get a code, see [Devices](server.md#devices).
+6. Select **Start at login** on the last page. Without the icon, you get
    no notifications. You can change this later under **Settings**.
+
+If the desktop shows no tray icons, KeeRelay tells you in a window. If it
+already runs and you open it again, a window tells you that too.
 
 The question for the database depends on the server:
 
@@ -109,7 +114,7 @@ has the one action for it:
 | Settings, Forget the password | Remove the master password from the daemon. |
 | Settings, Add a copy… | Add another copy of the vault on this computer, for example on a USB drive. It asks for the file and a code. |
 | Settings, Remove this copy… | Revoke the selected copy on the server and forget its settings. The database file stays. |
-| Settings, Diagnostics… | Show the full status, with the number of other devices on the server. You can copy the text. |
+| Settings, Diagnostics… | Show the full status, with the version and the number of other devices on the server. You can copy the text. |
 
 While the menu shows **Set up this device…**, the settings show only
 **Diagnostics…** and the items for the login. The items that need a
@@ -182,3 +187,19 @@ sync. A notification has no name and no path.
 - `keerelay-ui` gets all dialogs through a pipe and has no arguments. It
   sends the answers back through a pipe. It also turns off core dumps.
 - `keerelay-ui` shows each text as plain text, never as markup.
+
+## Remove the programs on Linux
+
+1. Run `keerelay daemon uninstall`.
+2. Click **Settings**, turn off **Show this icon at login**, and click
+   **Quit**.
+3. Delete these files:
+
+   ```
+   ~/.local/bin/keerelay
+   ~/.local/bin/keerelay-ui
+   ~/.local/share/applications/keerelay.desktop
+   ~/.local/share/icons/hicolor/scalable/apps/keerelay.svg
+   ```
+
+Your database and the settings in `~/.config/keerelay` stay.

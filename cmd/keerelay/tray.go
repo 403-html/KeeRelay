@@ -33,6 +33,9 @@ const (
 	// start at login.
 	trayCommand = "tray"
 	traySuffix  = "-tray"
+	// Names of the installed programs. helperProgram has the windows.
+	trayProgram   = "keerelay"
+	helperProgram = "keerelay-ui"
 	// trayLock has the lock, so that there is only one icon.
 	trayLock = "tray"
 	// retryTime is the time between two looks for the daemon.
@@ -52,7 +55,7 @@ func (program *program) tray(ctx context.Context, flags *flag.FlagSet, args []st
 	dir := program.home.Dir
 	lock, err := filelock.Lock(filepath.Join(dir, trayLock))
 	if errors.Is(err, filelock.ErrLocked) {
-		return errors.New("the icon is already in the tray")
+		return program.alreadyRuns(ctx, *startDaemon)
 	}
 	if err != nil {
 		return err
@@ -70,6 +73,25 @@ func (program *program) tray(ctx context.Context, flags *flag.FlagSet, args []st
 	return show(ctx, dir, programs, *startDaemon)
 }
 
+// alreadyRuns tells that there is an icon. A user of the application menu
+// sees no terminal, so there it opens a window.
+func (program *program) alreadyRuns(ctx context.Context, byUser bool) error {
+	if !byUser || program.fromDesktop == nil || !program.fromDesktop() {
+		return errors.New("the icon is already in the tray")
+	}
+	dialogs, err := newDialogs()
+	if err != nil {
+		return err
+	}
+	text := coretray.RunningText
+	if !(desktop.Desktop{}).ShowsTray() {
+		text = coretray.NoTrayText
+	}
+	ctx, end := dialogs.Begin(ctx)
+	defer end()
+	return dialogs.Show(ctx, "KeeRelay", text)
+}
+
 // show runs the tray in the main goroutine until the context or the user
 // ends it.
 func show(ctx context.Context, dir string, programs desktop.Desktop, startDaemon bool) error {
@@ -80,10 +102,16 @@ func show(ctx context.Context, dir string, programs desktop.Desktop, startDaemon
 	if err != nil {
 		return err
 	}
+	// Without the main settings but with copies, the setup is not missing.
+	copies, err := devicestore.Store{Dir: dir}.Copies()
+	if err != nil {
+		return err
+	}
 	service := tray.NewGroup(tray.GroupConfig{
 		Config: tray.Config{
 			Screen: screen, Dialogs: dialogs, Desktop: programs,
 			Log: logProblem, Now: time.Now, Retry: retryTime, Quit: cancel,
+			Version: buildVersion(), Welcome: startDaemon && len(copies) == 0,
 		},
 		Home: client,
 		Open: func(name string) tray.Daemon {
@@ -120,6 +148,11 @@ func newDesktop(dir string, custom bool) (desktop.Desktop, error) {
 	if err != nil {
 		return desktop.Desktop{}, err
 	}
+	return desktopFor(dir, custom, executable)
+}
+
+// desktopFor uses another program for the autostart than this one.
+func desktopFor(dir string, custom bool, executable string) (desktop.Desktop, error) {
 	service, err := autostart.New(dir, custom, executable)
 	if err != nil {
 		return desktop.Desktop{}, err
@@ -141,7 +174,7 @@ func newDialogs() (tray.Dialogs, error) {
 	if err != nil {
 		return nil, err
 	}
-	helper := nearProgram(executable, "keerelay-ui")
+	helper := nearProgram(executable, helperProgram)
 	if _, err := os.Stat(helper); err != nil {
 		return dialog.Dialogs{}, nil
 	}

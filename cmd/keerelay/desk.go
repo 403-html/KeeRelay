@@ -95,7 +95,7 @@ func (desk desk) health(_ context.Context, _ ipc.Request, response *ipc.Response
 	response.Health = &status.Health{
 		Started: desk.started, Process: os.Getpid(), Live: desk.service.Live(), Unlocked: desk.linked.keys.ready(),
 		ConfigFile: desk.program.store.ConfigPath(), Server: config.Server, Database: config.Database,
-		DeviceName: device.Name, DeviceID: device.DeviceID,
+		DeviceName: device.Name, DeviceID: device.DeviceID, Version: buildVersion(),
 	}
 	return nil
 }

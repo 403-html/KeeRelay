@@ -257,6 +257,8 @@ directory, the client stops.
 | `status` | Show the settings and the conflicts, without the server. |
 | `conflicts` | Show both versions of each conflict. |
 | `resolve <id>=local` | Select a version for a conflict. |
+| `install` | On Linux, copy the programs to `~/.local/bin` and add the application menu entry. Run it again for an update. |
+| `version` | Show the commit and the date of the build. |
 | `daemon`, `pause`, `resume`, `unlock`, `lock` | Control the automatic sync. See [daemon.md](daemon.md). |
 | `reset` | Revoke this device on the server, and delete the token and the sync state. The database, the backups and `config.yaml` stay. For a copy, `reset` also deletes its settings. |
 
