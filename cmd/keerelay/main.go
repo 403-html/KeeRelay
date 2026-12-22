@@ -66,6 +66,8 @@ const usage = `Usage: keerelay [-copy <name>] <command> [flags] [arguments]
   tray [-daemon]        Show the status and a menu in the system tray
   install               Copy the programs to ~/.local/bin and add the
                         application menu entry, only on Linux
+  update                Install the newest release, only on Linux. See -h for
+                        the channels latest and edge
   version               Show the version
 
 The settings are in config.yaml. "keerelay status" shows its path.
@@ -85,7 +87,9 @@ type program struct {
 	secret    asker
 	transport func(caPEM []byte) (http.RoundTripper, error)
 	// peek returns the certificate of a server, for a setup string.
-	peek   func(ctx context.Context, server string) (httpclient.Peeked, error)
+	peek func(ctx context.Context, server string) (httpclient.Peeked, error)
+	// web is the connection to GitHub for an update. nil is the default.
+	web    http.RoundTripper
 	tokens client.Tokens
 	pause  client.Pause
 	// store is the directory of the selected copy. home is the directory
@@ -132,6 +136,7 @@ var commands = map[string]command{
 	"pause": {run: (*program).pauseSync, shared: true}, "resume": {run: (*program).resumeSync, shared: true},
 	"unlock": {run: (*program).unlock, shared: true}, "lock": {run: (*program).lock, shared: true},
 	trayCommand: {run: (*program).tray, shared: true}, "install": {run: (*program).installPrograms, shared: true},
+	"update":  {run: (*program).update, shared: true},
 	"version": {run: (*program).version, shared: true}, "--version": {run: (*program).version, shared: true},
 }
 

@@ -52,6 +52,8 @@ type Config struct {
 	// OldKeyFile opens the databases from before a change of the key file.
 	OldKeyFile string `yaml:"old_key_file,omitempty"`
 	CAFile     string `yaml:"ca_file,omitempty"`
+	// Channel is latest or edge, for "keerelay update". Empty is latest.
+	Channel string `yaml:"channel,omitempty"`
 }
 
 // Device is the registration of this device on a server. Its token is

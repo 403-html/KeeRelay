@@ -7,10 +7,15 @@ import (
 	"context"
 	"flag"
 	"runtime/debug"
+	"strings"
 )
 
 // shortCommit is the length of a commit in the version.
 const shortCommit = 12
+
+// releaseVersion is for example v1.2.3. The build of a release sets it. It
+// is empty for an edge build.
+var releaseVersion string
 
 // version shows which build this is.
 func (program *program) version(_ context.Context, flags *flag.FlagSet, args []string) error {
@@ -22,13 +27,13 @@ func (program *program) version(_ context.Context, flags *flag.FlagSet, args []s
 }
 
 // buildVersion returns the commit and its date, for example
-// "1377752ab012 (2026-12-22)".
+// "1377752ab012 (2026-12-22)", after the version of a release.
 func buildVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return versionOf(nil)
+	var settings []debug.BuildSetting
+	if info, ok := debug.ReadBuildInfo(); ok {
+		settings = info.Settings
 	}
-	return versionOf(info.Settings)
+	return strings.TrimSpace(releaseVersion + " " + versionOf(settings))
 }
 
 func versionOf(settings []debug.BuildSetting) string {

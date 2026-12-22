@@ -103,8 +103,10 @@ a tested release.
    application menu. If the directory is not in your `PATH`, it shows the
    line to add.
 
-**To update,** do the same steps again. `install` also starts an installed
-daemon again. Then click **Quit** in the tray and open KeeRelay again.
+**To update on Linux,** run `keerelay update -channel edge`. The next time,
+`keerelay update` is enough. There is no version yet, only `edge`. The
+command checks the checksum and starts an installed daemon again. Then click **Quit** in the tray and open
+KeeRelay again. On other systems, download the new archive.
 `keerelay version` shows the build.
 
 <details>

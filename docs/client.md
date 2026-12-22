@@ -45,6 +45,7 @@ database: ~/vault.kdbx
 key_file: ~/vault.keyx   # optional
 old_key_file: old.keyx   # optional, after a change of the key file
 ca_file: ca.pem          # optional, for a private CA
+channel: edge            # optional, for updates: latest or edge
 ```
 
 - A relative path starts at the directory of `config.yaml`.
@@ -56,7 +57,8 @@ ca_file: ca.pem          # optional, for a private CA
 - If you change `server`, run `keerelay init`. The client never sends the
   token to the new address. It asks for a code and checks that the server
   has the same vault.
-- `init` with a flag or a path writes the file again, without comments.
+- `init` with a flag or a path, and `update` with `-channel`, write the
+  file again, without comments.
 
 The client always validates the TLS certificate. No setting turns this
 off.
@@ -258,12 +260,42 @@ directory, the client stops.
 | `conflicts` | Show both versions of each conflict. |
 | `resolve <id>=local` | Select a version for a conflict. |
 | `install` | On Linux, copy the programs to `~/.local/bin` and add the application menu entry. Run it again for an update. |
+| `update` | On Linux, download the newest release and install it. `-channel` selects `latest` or `edge`. See [Updates](#updates). |
 | `version` | Show the commit and the date of the build. |
 | `daemon`, `pause`, `resume`, `unlock`, `lock` | Control the automatic sync. See [daemon.md](daemon.md). |
 | `reset` | Revoke this device on the server, and delete the token and the sync state. The database, the backups and `config.yaml` stay. For a copy, `reset` also deletes its settings. |
 
 If `reset` cannot reach the server, revoke the device on the server with
 `keerelay-server revoke <id>`.
+
+## Updates
+
+`keerelay update` works on Linux, after `keerelay install`.
+
+| Channel | What you get |
+| --- | --- |
+| `latest` | The newest version, for example `v0.1.0`. This is the default. |
+| `edge` | The latest build of `main`. It is not a tested release. |
+
+There is no version yet, only `edge`. Run `keerelay update -channel edge`. KeeRelay
+keeps the channel in `config.yaml`, and the next update uses it too.
+
+**Caution:** A change from `edge` to `latest` can install an older build.
+
+The command has these steps:
+
+1. It downloads the archive and `SHA256SUMS` of the release from GitHub.
+   If the checksum is wrong, it installs nothing.
+2. If you already have this build, it changes nothing.
+3. The new program runs its `install`. This also starts the daemon again,
+   if the daemon starts at login.
+
+KeeRelay connects to GitHub only when you run this command.
+
+**Caution:** The checksum finds a damaged download. It comes from the same
+place as the archive, so it does not protect you if somebody controls the
+release. For this, download the archive and run `gh attestation verify`
+before the installation.
 
 ## Copies
 

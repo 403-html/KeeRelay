@@ -20,6 +20,8 @@ DIST_OS ?= $(shell go env GOOS)
 DIST_ARCH ?= $(shell go env GOARCH)
 DIST_CGO ?= $(if $(filter darwin,$(DIST_OS)),1,0)
 VERSION ?= $(shell git describe --tags --always --dirty)
+# RELEASE is the version that the program shows, for example v1.2.3.
+RELEASE ?=
 DIST_NAME := keerelay-$(VERSION)-$(DIST_OS)-$(DIST_ARCH)
 DIST_DIR := $(CURDIR)/dist/$(DIST_NAME)
 # keerelay-ui has the GTK windows, so it is only for Linux.
@@ -27,7 +29,7 @@ DIST_PROGRAMS := ./cmd/keerelay $(if $(filter linux,$(DIST_OS)),./cmd/keerelay-u
 dist:
 	rm -rf $(DIST_DIR) && mkdir -p $(DIST_DIR)
 	CGO_ENABLED=$(DIST_CGO) GOOS=$(DIST_OS) GOARCH=$(DIST_ARCH) go build -trimpath \
-		-ldflags="-s -w" -o $(DIST_DIR)/ $(DIST_PROGRAMS)
+		-ldflags="-s -w -X main.releaseVersion=$(RELEASE)" -o $(DIST_DIR)/ $(DIST_PROGRAMS)
 	cp LICENSE README.md $(DIST_DIR)/
 	cd dist && if [ "$(DIST_OS)" = windows ]; then \
 		zip -qr $(DIST_NAME).zip $(DIST_NAME); \
