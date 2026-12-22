@@ -152,13 +152,15 @@ as `keerelay`. It shows the windows of the tray.
 3. In the menu, click **Set up this device…**.
 4. Paste the setup string, for example
    `keerelay://nas.local:8443/123-456/K7Q2-M9XD-4HPA-R3TW`.
-5. Select your database, or select **Download it** on a new device.
+5. On the first device, select your database. On each other device, select
+   **Download it…** and where to save it.
+6. Select **Start at login**, so that KeeRelay also runs after a restart.
 
 The first device uploads its database, and each other device downloads
 it. A setup string works one time, for 20 minutes. It also has a hash of
-the certificate, so a certificate that you made yourself needs no copy. Under **Settings**, select the
-two items for the login. Read the caution for
-[password managers](docs/daemon.md#password-managers) first. The tray
+the certificate, so a certificate that you made yourself needs no copy. Before you
+select **Start at login**, read the caution for
+[password managers](docs/daemon.md#password-managers). The tray
 client is not tested on macOS and Windows yet.
 
 <details>

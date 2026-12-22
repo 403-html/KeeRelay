@@ -275,34 +275,53 @@ func lines[key any](rows []tray.Row[key]) []tray.Line {
 	return list
 }
 
-// connect changes the server, or sets up this device. One form has the
-// address and the token. It comes again if the server needs another token.
+// connect changes the server, or sets up this device.
 func (service *Service) connect(ctx context.Context) error {
 	return service.connectTo(ctx, "", "")
 }
 
-// connectTo asks for a server and a code. server and database are the
-// values for a new copy, or empty.
+// connectTo asks for a server and a code, and then for the database if
+// there is none. server and database are for a new copy, or empty.
 func (service *Service) connectTo(ctx context.Context, server, database string) error {
 	health, err := service.config.Daemon.Health(ctx)
 	if err != nil {
 		return err
 	}
-	server, hint := cmp.Or(health.Server, server), ""
+	added := database != ""
+	first := !added && service.isNew(health)
+	server, err = service.reach(ctx, cmp.Or(health.Server, server), database)
+	problem := ""
+	if first || added {
+		problem = tray.FileProblem(err, false)
+	}
+	if problem != "" || (err == nil && first && health.Database == "") {
+		err = service.place(ctx, server, problem)
+	}
+	if err != nil {
+		return err
+	}
+	return service.finish(ctx, server, first)
+}
+
+// isNew reports if the device has no linked database. An older version
+// could save the path of a database that has no link.
+func (service *Service) isNew(health status.Health) bool {
+	return health.Database == "" || service.current().Report.Cause == status.CauseSetup
+}
+
+// reach connects to the server that the user types, and returns it. One
+// form has the address and the code. It comes again after a wrong code.
+func (service *Service) reach(ctx context.Context, server, database string) (string, error) {
+	hint := ""
 	for {
 		form, err := service.config.Dialogs.Connect(ctx, tray.Prompt{
 			Title: "Server", Text: connectText(server), Problem: hint, Button: "Connect",
 		})
 		if err != nil {
-			return err
+			return server, err
 		}
 		typed := readForm(form, server)
 		server = typed.Server
-		if health.Database == "" && database == "" {
-			if database, err = service.selectDatabase(ctx); err != nil {
-				return err
-			}
-		}
 		err = service.link(ctx, setup.Link{Server: server, Database: database, Code: typed.Code, Hash: typed.Hash})
 		switch {
 		case errors.Is(err, replica.ErrNoToken):
@@ -312,9 +331,46 @@ func (service *Service) connectTo(ctx context.Context, server, database string) 
 		case errors.Is(err, vault.ErrUnauthorized):
 			hint = "The server does not accept this code. A code works one time, for 20 minutes."
 		default:
+			return server, err
+		}
+	}
+}
+
+// place links a database until it is one that the server accepts.
+func (service *Service) place(ctx context.Context, server, problem string) error {
+	for {
+		database, created, err := service.selectDatabase(ctx, problem)
+		if err != nil {
+			return err
+		}
+		err = service.link(ctx, setup.Link{Server: server, Database: database})
+		if problem = tray.FileProblem(err, !created); problem == "" {
 			return err
 		}
 	}
+}
+
+// finish tells that the device is connected. After the first setup, it
+// also offers the start at login, because only the icon notifies the user.
+func (service *Service) finish(ctx context.Context, server string, first bool) error {
+	done := "This device is connected to " + server + "."
+	daemon, icon, supported := service.config.Desktop.Logins()
+	if !first || (icon && (daemon || !supported)) {
+		return service.config.Dialogs.Show(ctx, "Connected", done)
+	}
+	if _, err := service.config.Dialogs.Ask(ctx, tray.Question{
+		Title: "Connected", First: "Start at login", Cancel: "Not now",
+		Text: done + "\n\nStart KeeRelay at each login? Without its icon, you get no notification about a conflict or a problem.",
+	}); err != nil {
+		return err
+	}
+	defer service.refreshLogins()
+	if supported && !daemon {
+		if err := service.config.Desktop.SetDaemonLogin(ctx, true); err != nil {
+			return err
+		}
+	}
+	return service.config.Desktop.SetTrayLogin(true)
 }
 
 // readForm reads a setup string, or else an address and a code. An empty
@@ -330,8 +386,8 @@ func readForm(form tray.Connection, server string) setup.String {
 func connectText(server string) string {
 	text := "Paste the setup string of \"keerelay-server code\" on the server. Or type the server address and the code."
 	if server != "" {
-		text = "Current server: " + server + ". An empty address keeps this server. " +
-			"To get a code, run \"keerelay-server code\" on the server."
+		text = "Current server: " + server + ". To keep it, click Connect. " +
+			"For another server or a new code, paste the setup string of \"keerelay-server code\"."
 	}
 	return text
 }
@@ -382,13 +438,19 @@ func (service *Service) trust(ctx context.Context, link setup.Link, err error) (
 	return link, err
 }
 
-func (service *Service) selectDatabase(ctx context.Context) (string, error) {
-	exists, err := service.config.Dialogs.Ask(ctx, tray.Question{
-		Title: "Database", Text: "Is there a copy of the database on this device?",
-		First: "Select the file", Second: "Download it", Cancel: "Cancel",
-	})
+// selectDatabase returns the path for the database, and if it is for a
+// download. The first device uploads, each other device downloads.
+func (service *Service) selectDatabase(ctx context.Context, problem string) (path string, created bool, err error) {
+	revs, err := service.config.Daemon.Revisions(ctx)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return service.config.Dialogs.File(ctx, "KeePass database", !exists)
+	question := tray.DatabaseQuestion(len(revs) > 0, problem)
+	first, err := service.config.Dialogs.Ask(ctx, question)
+	if err != nil {
+		return "", false, err
+	}
+	created = first && len(revs) > 0
+	path, err = service.config.Dialogs.File(ctx, "KeePass database", created)
+	return path, created, err
 }

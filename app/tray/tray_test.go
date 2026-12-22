@@ -4,6 +4,7 @@
 package tray_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -74,6 +75,8 @@ type world struct {
 	// each failure.
 	windows int
 	shown   []int
+	// badFiles are the errors of Connect for a database.
+	badFiles map[string]error
 	// broken is the error of Revisions.
 	broken error
 	// syncFails is the error of Sync. during has the icon during Sync.
@@ -184,6 +187,9 @@ func (world *world) Connect(_ context.Context, link setup.Link) error {
 		}
 	}
 	world.enrolled, world.health.Server = true, server
+	if err := world.badFiles[cmp.Or(database, world.health.Database)]; err != nil {
+		return err
+	}
 	return world.call("connect %s %s", server, database)
 }
 
@@ -472,12 +478,65 @@ func TestConnect(t *testing.T) {
 }
 
 func TestSetUp(t *testing.T) {
-	run(t, func(_ *testing.T, world *world) {
+	run(t, func(t *testing.T, world *world) {
 		world.health = status.Health{}
 		world.send(status.Report{State: status.Error, Cause: status.CauseSetup})
-		// The second form does not ask for the database again.
-		world.click(tray.Fix, []answer{{text: "https://one"}, {yes: true}, {text: "/a.kdbx"}, {code: code}},
-			"connect https://one /a.kdbx")
+		// The server is empty, so there is no question about a download.
+		world.click(tray.Fix, []answer{{text: "https://one"}, {code: code}, {yes: true}, {text: "/a.kdbx"}, {yes: true}},
+			"connect https://one ", "connect https://one /a.kdbx", "daemon login true", "tray login true")
+		if !strings.Contains(world.asked[2], "no database yet") || world.asked[3] != "file, create false" {
+			t.Errorf("dialogs %q", world.asked)
+		}
+	})
+}
+
+// TestSetUpAnotherDevice downloads the database of the server.
+func TestSetUpAnotherDevice(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.health = status.Health{}
+		world.revisions = []vault.Revision{{Number: 1}}
+		world.send(status.Report{State: status.Error, Cause: status.CauseSetup})
+		world.click(tray.Fix, []answer{{text: "https://one", code: code}, {yes: true}, {text: "/a.kdbx"}, cancel},
+			"connect https://one ", "connect https://one /a.kdbx")
+		if !strings.Contains(world.asked[1], "already has your database") || world.asked[2] != "file, create true" {
+			t.Errorf("dialogs %q", world.asked)
+		}
+	})
+}
+
+// TestSetUpWithAWrongFile asks for the database again, also if an older
+// version saved the wrong path.
+func TestSetUpWithAWrongFile(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.revisions = []vault.Revision{{Number: 1}}
+		world.badFiles = map[string]error{"/other.kdbx": replica.ErrNoAncestor, "/text": replica.ErrCorrupt}
+		world.health = status.Health{Database: "/other.kdbx"}
+		world.send(status.Report{State: status.Error, Cause: status.CauseSetup})
+		world.click(tray.Fix, []answer{
+			{text: "https://one", code: code}, {}, {text: "/text"}, {yes: true}, {text: "/a.kdbx"}, cancel,
+		}, "connect https://one /a.kdbx")
+		if !strings.Contains(world.asked[1], "not a copy of the database") || !strings.Contains(world.asked[3], "not a complete") {
+			t.Errorf("dialogs %q", world.asked)
+		}
+		// The download is damaged, so another path does not help.
+		world.answers = []answer{{}, {yes: true}, {text: "/text"}}
+		world.service.Click(t.Context(), tray.Fix)
+		if len(world.failures) != 1 || len(world.answers) != 0 {
+			t.Errorf("failures %q, unused %v", world.failures, world.answers)
+		}
+	})
+}
+
+// TestLinkedDeviceKeepsItsFile does not ask for a file if the device has one.
+func TestLinkedDeviceKeepsItsFile(t *testing.T) {
+	run(t, func(t *testing.T, world *world) {
+		world.badFiles = map[string]error{"/vault.kdbx": replica.ErrNoAncestor}
+		world.send(status.Report{State: status.Synced})
+		world.answers = []answer{{text: "https://two", code: code}}
+		world.service.Click(t.Context(), tray.Server)
+		if len(world.failures) != 1 || len(world.asked) != 1 {
+			t.Errorf("failures %q, dialogs %q", world.failures, world.asked)
+		}
 	})
 }
 

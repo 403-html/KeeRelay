@@ -122,7 +122,20 @@ func (notConfigured) Unwrap() error { return replica.ErrNotConfigured }
 
 // checked returns settings with a checked address and absolute paths.
 func (program *program) checked(config replica.Config) (replica.Config, error) {
-	if config.Server == "" || config.Database == "" {
+	if config.Database == "" {
+		return config, notConfigured{path: program.store.ConfigPath()}
+	}
+	config, err := program.reachable(config)
+	if err != nil {
+		return config, err
+	}
+	return config, program.checkShared(config.Database)
+}
+
+// reachable returns settings that are complete for the server. The
+// database can be empty, because the user selects it later.
+func (program *program) reachable(config replica.Config) (replica.Config, error) {
+	if config.Server == "" {
 		return config, notConfigured{path: program.store.ConfigPath()}
 	}
 	var err error
@@ -134,7 +147,7 @@ func (program *program) checked(config replica.Config) (replica.Config, error) {
 			return config, err
 		}
 	}
-	return config, program.checkShared(config.Database)
+	return config, nil
 }
 
 // expand replaces a leading "~" with the home directory. A relative path

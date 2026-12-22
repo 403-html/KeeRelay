@@ -16,8 +16,17 @@ command to the daemon through the [local connection](daemon.md#local-connection)
 4. If the menu shows **Set up this device…**, click it. The dialogs ask for
    the server address, a code and the database. To get a code, see
    [Devices](server.md#devices).
-5. To see the icon after each login, click **Settings** and then **Show
-   this icon at login**.
+5. Select **Start at login** on the last page. Without the icon, you get
+   no notifications. You can change this later under **Settings**.
+
+The question for the database depends on the server:
+
+- If the server is empty, select the database to upload.
+- If the server has a database, click **Download it…**. If the device
+  already has a copy of it, click **I have a copy…**.
+- If the file is another database, the dialog tells you and asks again. The
+  file does not change. To keep its entries, download the database to a new
+  file. Then merge the old file into it with your KeePass app.
 
 | System | Requirements |
 | --- | --- |

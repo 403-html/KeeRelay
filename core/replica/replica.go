@@ -22,10 +22,11 @@ var (
 	ErrMissing       = errors.New("the local database is missing, run init to download it")
 	ErrExists        = errors.New("the file exists already")
 	ErrCorrupt       = errors.New("the database is corrupt or incompatible")
-	ErrNoAncestor    = errors.New("the local database is not a revision of the vault")
-	ErrRemoteReset   = errors.New("the vault on the server is older than the last sync")
-	ErrOldData       = errors.New("the server sent old data as a new revision")
-	ErrNewKey        = errors.New("the remote database has another master key. " +
+	ErrNoAncestor    = errors.New("this file is not a copy of the database on the server. Download that database " +
+		"to a new file, and then merge this file into it with your KeePass app")
+	ErrRemoteReset = errors.New("the vault on the server is older than the last sync")
+	ErrOldData     = errors.New("the server sent old data as a new revision")
+	ErrNewKey      = errors.New("the remote database has another master key. " +
 		"If you changed the key on another device, run sync -accept-key")
 	ErrBaseLost     = errors.New("the common ancestor is not available")
 	ErrLocalChanged = errors.New("another program changed the local database")
