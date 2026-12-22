@@ -110,3 +110,26 @@ KeeRelay uses the GNU Affero General Public License, version 3 or later.
 See [LICENSE](LICENSE). When you contribute, you agree that your
 contribution uses the same license. You must have the right to give
 your contribution under this license.
+
+## Releases
+
+Only a maintainer makes a release. `.github/workflows/build.yml` builds it.
+
+| Release | How to make it | Server image |
+| --- | --- | --- |
+| `edge` | Merge to `main`. | `edge` |
+| `v0.1.0` | Push a tag such as `v0.1.0`. | `latest`, `v0.1.0` |
+
+There is one `edge` prerelease. Each new build replaces its files. A
+version stays as it is.
+
+1. Select a commit on `main`. The workflow refuses other commits.
+2. Make the tag and push it:
+
+   ```sh
+   git tag v0.1.0 origin/main
+   git push origin v0.1.0
+   ```
+
+3. The workflow runs `make check` and publishes the release only if it
+   passes.

@@ -1,16 +1,48 @@
 name: build
 
-# Each branch gets archives to test. main also updates the "edge"
-# prerelease with them, and pushes the server image to GHCR.
+# Each branch gets archives to test. A push to main updates the "edge"
+# prerelease. A tag v1.2.3 makes a new release. Both push the image.
 on:
   push:
     branches: ["**"]
+    tags: ["v*"]
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.plan.outputs.channel }}
+      version: ${{ steps.plan.outputs.version }}
+      name: ${{ steps.plan.outputs.name }}
+      tags: ${{ steps.plan.outputs.tags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: select the release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: ./tools/release/plan.sh >> "$GITHUB_OUTPUT"
+
+  # The ci workflow does not run for a tag.
+  check:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make check
+
   dist:
+    needs: plan
     strategy:
       matrix:
         include:
@@ -29,8 +61,9 @@ jobs:
           go-version-file: go.mod
       - name: make dist
         env:
-          VERSION: ${{ github.ref_name == 'main' && 'edge' || github.sha }}
-        run: make dist DIST_OS=${{ matrix.os }} DIST_ARCH=${{ matrix.arch }} VERSION="${VERSION:0:12}"
+          VERSION: ${{ needs.plan.outputs.name }}
+          RELEASE: ${{ needs.plan.outputs.version }}
+        run: make dist DIST_OS=${{ matrix.os }} DIST_ARCH=${{ matrix.arch }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: keerelay-${{ matrix.os }}-${{ matrix.arch }}
@@ -41,57 +74,47 @@ jobs:
           retention-days: ${{ github.ref_name == 'main' && 30 || 7 }}
 
   image:
+    needs: [plan, check]
+    # The check is skipped for a branch.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.check.result != 'failure' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-    # Two pushes to main must not push the image at the same time.
-    concurrency: image-${{ github.ref_name }}
+    # Two builds must not push the same image tag at the same time.
+    concurrency: image-${{ needs.plan.outputs.channel || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.ref_name == 'main'
+        if: needs.plan.outputs.channel != ''
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      # Runs can end out of order. Only the head of main moves "edge".
-      - name: select the tags
-        id: tags
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          image=ghcr.io/403-html/keerelay-server
-          tags="${image}:sha-${GITHUB_SHA}"
-          head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq '.sha')
-          if [ "$head" = "$GITHUB_SHA" ]; then
-            tags="${tags},${image}:edge"
-          fi
-          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
       # Other branches only build the image, to test the Dockerfile.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.ref_name == 'main' }}
-          tags: ${{ steps.tags.outputs.tags }}
+          push: ${{ needs.plan.outputs.channel != '' }}
+          tags: ${{ needs.plan.outputs.tags }}
 
-  edge:
-    if: github.ref_name == 'main'
-    needs: dist
+  publish:
+    needs: [plan, check, dist]
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.channel != '' &&
+      needs.dist.result == 'success' && needs.check.result != 'failure' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
       attestations: write
       artifact-metadata: write
-    # Two pushes to main must not change the prerelease at the same time.
-    concurrency: edge
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+    # Two builds must not change the same prerelease at the same time.
+    concurrency: publish-${{ needs.plan.outputs.channel }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
@@ -105,46 +128,10 @@ jobs:
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
-      - name: update the edge prerelease
-        run: |
-          # Runs can end out of order. Only the head of main moves the tag.
-          head=$(gh api "repos/${GH_REPO}/commits/main" --jq '.sha')
-          if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "main is at ${head}. The run for that commit updates edge."
-            exit 0
-          fi
-          # Read the old commit of the tag before the tag moves.
-          old=$(gh api "repos/${GH_REPO}/git/refs/tags/edge" --jq '.object.sha' 2>/dev/null || true)
-          notes="${RUNNER_TEMP}/notes.md"
-          {
-            echo '> [!WARNING]'
-            echo '> This is a development build of `main`. It changes with each push.'
-            echo '> Do not use it for your only copy of a database.'
-            echo
-            echo '## Server image'
-            echo
-            echo '```sh'
-            echo 'docker pull ghcr.io/403-html/keerelay-server:edge'
-            echo '```'
-            if [ -n "$old" ] && [ "$old" != "$GITHUB_SHA" ]; then
-              echo
-              echo '## Changes since the previous edge build'
-              echo
-              # Merge commits only repeat the PR title, so skip them.
-              gh api "repos/${GH_REPO}/compare/${old}...${GITHUB_SHA}" \
-                --jq '.commits[] | select(.parents | length == 1) | "- " + (.commit.message | split("\n")[0])'
-              echo
-              echo "[Full diff](https://github.com/${GH_REPO}/compare/${old}...${GITHUB_SHA})"
-            fi
-          } > "$notes"
-          if gh release view edge >/dev/null 2>&1; then
-            gh api -X PATCH "repos/${GH_REPO}/git/refs/tags/edge" -f sha="${GITHUB_SHA}" -F force=true >/dev/null
-            gh release edit edge --prerelease --notes-file "$notes"
-          else
-            gh release create edge --prerelease --target "${GITHUB_SHA}" --title "edge" --notes-file "$notes"
-          fi
-          gh release upload edge dist/* --clobber
-          # Remove old archives last, so that the download links always work.
-          for asset in $(gh release view edge --json assets --jq '.assets[].name'); do
-            [ -e "dist/${asset}" ] || gh release delete-asset edge "$asset" -y
-          done
+      - name: publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: ./tools/release/publish.sh
