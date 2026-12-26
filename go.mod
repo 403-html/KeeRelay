@@ -8,7 +8,7 @@ require (
 	codeberg.org/puregotk/puregotk v0.0.0-20261003054014-d92056b0aa41
 	fyne.io/systray v1.12.2
 	github.com/fsnotify/fsnotify v1.10.1
-	github.com/godbus/dbus/v5 v5.2.2
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/ncruces/zenity v0.10.15
 	github.com/tobischo/gokeepasslib/v3 v3.7.1
 	github.com/zalando/go-keyring v0.2.9
